@@ -9,7 +9,7 @@ alwaysApply: false
 When any CLI commands, options, features, or types are added or modified, always update the following documentation files:
 
 1. **README** — `cosmic-cli/README.md`
-2. **CLI reference docs** — `cosmic-website/pages/docs/cli.mdx`
+2. **CLI reference docs**: `cosmic-website/src/content/docs/cli.mdx`
 
 ## What to update
 
@@ -21,5 +21,5 @@ When any CLI commands, options, features, or types are added or modified, always
 ## Checklist
 
 - [ ] `README.md` updated with new/changed commands and options
-- [ ] `cosmic-website/pages/docs/cli.mdx` updated with new/changed commands and options
+- [ ] `cosmic-website/src/content/docs/cli.mdx` updated with new/changed commands and options
 - [ ] Examples in docs match the current implementation
