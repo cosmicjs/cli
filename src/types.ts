@@ -24,6 +24,8 @@ export interface CosmicCredentials {
   bucketSlug?: string;
   readKey?: string;
   writeKey?: string;
+  // Project API token for content commands (alternative to bucket keys)
+  projectToken?: string;
   // Agent signup auth (stored after `cosmic agent-signup` so subsequent
   // `cosmic agent-verify` / `cosmic agent-status` calls can re-use the key
   // without the user passing it on the command line).

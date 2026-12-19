@@ -5,15 +5,41 @@
 
 import axios from 'axios';
 import { get, post } from '../client.js';
+import { getSDKClient } from '../sdk.js';
 import { getWorkersUrl } from '../../config/store.js';
+import { isProjectTokenMode } from '../../auth/projectToken.js';
 import { CLI_VERSION } from '../../version.js';
 import type { AIModel, AITextRequest, AITextResponse, Media } from '../../types.js';
+
+function requireSDK(bucketSlug: string) {
+  const sdk = getSDKClient(bucketSlug);
+  if (!sdk) {
+    throw new Error('SDK client not available');
+  }
+  return sdk;
+}
+
+function textFromMessages(request: AITextRequest): string | undefined {
+  if (request.prompt) return request.prompt;
+  if (!request.messages?.length) return undefined;
+  return request.messages
+    .map((message) => {
+      if (typeof message.content === 'string') return message.content;
+      return message.content.map((part) => part.text).join('');
+    })
+    .join('\n\n');
+}
 
 // ============================================================================
 // AI Models & Generation
 // ============================================================================
 
 export async function listModels(bucketSlug: string): Promise<AIModel[]> {
+  if (isProjectTokenMode()) {
+    throw new Error(
+      'Listing AI models needs a Cosmic login. A project token can still run `cosmic ai generate`.'
+    );
+  }
   const response = await get<{ models: AIModel[] }>('/ai/models', { bucketSlug });
   return response.models || [];
 }
@@ -22,6 +48,18 @@ export async function generateText(
   bucketSlug: string,
   request: AITextRequest
 ): Promise<AITextResponse> {
+  if (isProjectTokenMode()) {
+    const prompt = textFromMessages(request);
+    if (!prompt) {
+      throw new Error('Either prompt or messages must be provided');
+    }
+    const result = await requireSDK(bucketSlug).ai.generateText({
+      prompt,
+      model: request.model,
+      max_tokens: request.max_tokens,
+    });
+    return result as AITextResponse;
+  }
   const response = await post<AITextResponse>('/ai/chat', request, {
     bucketSlug,
   });
@@ -33,6 +71,16 @@ export async function generateImage(
   prompt: string,
   options: { folder?: string; alt_text?: string; metadata?: Record<string, unknown> } = {}
 ): Promise<Media> {
+  if (isProjectTokenMode()) {
+    const result = await requireSDK(bucketSlug).ai.generateImage({
+      prompt,
+      folder: options.folder,
+      alt_text: options.alt_text,
+      metadata: options.metadata,
+    });
+    return result.media as Media;
+  }
+
   const workersUrl = getWorkersUrl();
   const { getBucketKeys } = await import('../../auth/manager.js');
   const { writeKey } = getBucketKeys();
@@ -66,6 +114,17 @@ export async function generateAudio(
   prompt: string,
   options: { voice?: string; model?: string; folder?: string; metadata?: Record<string, unknown> } = {}
 ): Promise<Media> {
+  if (isProjectTokenMode()) {
+    const result = await requireSDK(bucketSlug).ai.generateAudio({
+      prompt,
+      voice: options.voice as 'alloy' | 'ash' | 'coral' | 'echo' | 'fable' | 'nova' | 'onyx' | 'sage' | 'shimmer' | undefined,
+      model: options.model as 'tts-1' | 'tts-1-hd' | undefined,
+      folder: options.folder,
+      metadata: options.metadata,
+    });
+    return result.media as Media;
+  }
+
   const workersUrl = getWorkersUrl();
   const { getBucketKeys } = await import('../../auth/manager.js');
   const { writeKey } = getBucketKeys();
