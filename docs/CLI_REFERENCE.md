@@ -149,6 +149,9 @@ These options work with all commands:
 | Variable | Description |
 |----------|-------------|
 | `COSMIC_DEBUG=1` | Enable debug output with detailed error information |
+| `COSMIC_TOKEN` | Personal Access Token for account commands |
+| `COSMIC_PROJECT_TOKEN` | Project API token for content commands |
+| `COSMIC_BUCKET_SLUG` | Bucket to use with `COSMIC_PROJECT_TOKEN` when no Bucket is selected |
 
 ---
 
@@ -173,6 +176,8 @@ cosmic login --token cos_YOUR_TOKEN
 | `-e, --email <email>` | Email address |
 | `-p, --password <password>` | Password |
 | `-t, --token <token>` | Personal Access Token (cos_...) |
+| `--project-token <token>` | Project API token (cos_...) for content commands, limited to its scopes |
+| `--bucket <slug>` | Bucket slug to use with `--project-token` |
 
 **Environment variable:** Set `COSMIC_TOKEN` to authenticate without running `cosmic login`. This takes priority over stored credentials.
 
@@ -181,6 +186,38 @@ export COSMIC_TOKEN=cos_YOUR_TOKEN
 ```
 
 Create tokens at [Account Settings > API Tokens](https://app.cosmicjs.com/account/api-tokens).
+
+### Project API tokens
+
+A project token limits content commands to the Buckets, actions, and Object Types you choose. Set it with `cosmic login --project-token`, or with the `COSMIC_PROJECT_TOKEN` and `COSMIC_BUCKET_SLUG` environment variables. `objects`, `media`, `types`, and `ai` commands then use the content API with that token. Account commands still need `cosmic login`. Media folder commands and `types duplicate` also need a login.
+
+### `cosmic token exchange`
+
+Mint a short-lived token from your project token. The new token can only narrow the parent's access and lasts from one minute to one day. With no flags, the new token keeps the parent token's scopes.
+
+```bash
+cosmic token exchange --bucket my-bucket --actions objects:read,drafts:write --types posts --expires 15m
+```
+
+Prints the token, or the full response with `--json`. Narrowing requires `--actions`.
+
+| Flag | Description |
+|---|---|
+| `-b, --bucket <slug>` | Limit the token to this Bucket. Requires `--actions`. |
+| `-a, --actions <list>` | Comma-separated actions |
+| `-t, --types <list>` | Comma-separated Object Type slugs. Requires `--actions`. |
+| `-e, --expires <duration>` | Lifetime, `60s` to `24h` (default `1h`) |
+| `--json` | Print the token, expiry, and scopes as JSON |
+
+### `cosmic run`
+
+Run a command with a fresh short-lived token. The child process gets the token in `COSMIC_TOKEN` (for the SDKs and MCP server) and `COSMIC_PROJECT_TOKEN` (for the CLI), plus `COSMIC_BUCKET_SLUG`, and no other Cosmic credentials.
+
+```bash
+cosmic run --actions objects:read,drafts:write --expires 30m -- node agent.js
+```
+
+Takes the same flags as `cosmic token exchange`, except `--json`. The default lifetime is `30m`.
 
 ### `cosmic logout`
 

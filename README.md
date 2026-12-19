@@ -60,7 +60,7 @@ cosmic login && cosmic projects create && cosmic build -p "A recipe blog" && cos
 - **Webhooks** - Create and manage webhooks for content events
 - **Domains & DNS** - Import domains, manage DNS records, connect to deployments
 - **Repository & Deploy** - Connect GitHub repos and deploy to Vercel
-- **Multiple Auth Methods** - User login, Personal Access Tokens, or bucket keys
+- **Multiple Auth Methods** - User login, Personal Access Tokens, project API tokens, or bucket keys
 - **Context Management** - Navigate workspaces, projects, and buckets like a filesystem
 - **AI Generation** - Generate text, images, and audio with streaming output
 - **AI Agents** - Content, repository, and computer use agents with scheduling
@@ -161,6 +161,38 @@ cosmic whoami
 ```
 
 Create tokens at [Account Settings > API Tokens](https://app.cosmicjs.com/account/api-tokens). The `COSMIC_TOKEN` env var takes priority over stored credentials, making it ideal for CI/CD pipelines.
+
+### Project API Token
+
+For content work, especially from an agent or CI job, use a [project API token](https://www.cosmicjs.com/docs/api/authentication#project-api-tokens). It only reaches the Buckets, actions, and Object Types you choose, and a drafts-only token can save drafts but can't publish or delete.
+
+```bash
+# Save a project token for content commands
+cosmic login --project-token cos_YOUR_PROJECT_TOKEN --bucket my-bucket
+
+# Or set environment variables (no stored credentials needed)
+export COSMIC_PROJECT_TOKEN=cos_YOUR_PROJECT_TOKEN
+export COSMIC_BUCKET_SLUG=my-bucket
+
+cosmic objects list --type posts
+cosmic objects create --type posts --title "Draft from CI" --status draft
+```
+
+With a project token, `objects`, `media`, `types`, and `ai` commands go through the content API, and the token's scopes decide what succeeds. Account commands such as deploys, billing, and team still need `cosmic login`. `COSMIC_TOKEN` keeps its meaning as a Personal Access Token.
+
+Mint a short-lived token from your project token, or run a command with one:
+
+```bash
+# Print a token that lasts 15 minutes and can only read and draft posts
+cosmic token exchange --actions objects:read,drafts:read,drafts:write --types posts --expires 15m
+
+# Run an agent with a fresh 30-minute token. The child process gets only the
+# short-lived token (as COSMIC_TOKEN and COSMIC_PROJECT_TOKEN) and
+# COSMIC_BUCKET_SLUG, never your project token.
+cosmic run --actions objects:read,drafts:write --expires 30m -- node agent.js
+```
+
+With no flags, the new token keeps the parent token's scopes. Narrowing requires `--actions`. The new token can only narrow your project token's access, lasts from one minute to one day, and expires on its own.
 
 ### Bucket Key Authentication
 

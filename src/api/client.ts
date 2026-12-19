@@ -6,6 +6,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from 'axios';
 import { getApiUrl, getCurrentBucketSlug } from '../config/store.js';
 import { getAuthHeaders, getReadQueryParams } from '../auth/manager.js';
+import { isProjectTokenMode } from '../auth/projectToken.js';
 import { CLI_VERSION } from '../version.js';
 import type { APIResponse } from '../types.js';
 
@@ -47,6 +48,13 @@ function getClient(): AxiosInstance {
 
     // Request interceptor to add auth headers and debug logging
     client.interceptors.request.use((config) => {
+      // A project token only reaches the content API. Account commands need
+      // a login, so say so instead of sending an unauthenticated request.
+      if (!getAuthHeaders().Authorization && isProjectTokenMode()) {
+        throw new Error(
+          'This command needs a Cosmic login. A project token only covers content commands (objects, media, types, ai). Run `cosmic login` to use account commands.'
+        );
+      }
       const authHeaders = getAuthHeaders();
       Object.assign(config.headers, authHeaders);
 

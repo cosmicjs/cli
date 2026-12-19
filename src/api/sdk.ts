@@ -3,8 +3,10 @@
  * Wrapper for the @cosmicjs/sdk package
  */
 
+import { createHash } from 'crypto';
 import { createBucketClient } from '@cosmicjs/sdk';
 import { getCredentialValue, setCredentials, getConfigValue } from '../config/store.js';
+import { getProjectToken } from '../auth/projectToken.js';
 
 // Type for the SDK client
 type BucketClient = ReturnType<typeof createBucketClient>;
@@ -44,9 +46,13 @@ function getApiEnvironment(): 'production' | 'staging' {
  * See: https://www.cosmicjs.com/docs/api/object-types
  */
 export function getSDKClient(bucketSlug?: string): BucketClient | null {
-  const slug = bucketSlug || getCredentialValue('bucketSlug');
+  const slug =
+    bucketSlug ||
+    (getProjectToken() ? process.env.COSMIC_BUCKET_SLUG : undefined) ||
+    getCredentialValue('bucketSlug');
   const readKey = getCredentialValue('readKey');
   const writeKey = getCredentialValue('writeKey');
+  const projectToken = getProjectToken();
 
   if (!slug) {
     return null;
@@ -55,7 +61,9 @@ export function getSDKClient(bucketSlug?: string): BucketClient | null {
   // Get API environment and custom workers URL
   const apiEnv = getApiEnvironment();
   const customWorkersUrl = process.env.COSMIC_WORKERS_URL;
-  const cacheKey = `${apiEnv}:${customWorkersUrl || 'default'}`;
+  // A project token takes precedence over bucket keys. The token itself is
+  // part of the cache key only by presence, so a rotated token rebuilds it.
+  const cacheKey = `${apiEnv}:${customWorkersUrl || 'default'}:${projectToken ? hashToken(projectToken) : 'keys'}`;
 
   // Return cached client if same bucket and same config
   if (sdkClient && currentBucketSlug === slug && currentCacheKey === cacheKey) {
@@ -63,11 +71,13 @@ export function getSDKClient(bucketSlug?: string): BucketClient | null {
   }
 
   // Build SDK config
-  const sdkConfig: Parameters<typeof createBucketClient>[0] = {
-    bucketSlug: slug,
-    readKey: readKey || '',
-    writeKey: writeKey || '',
-  };
+  const sdkConfig: Parameters<typeof createBucketClient>[0] = projectToken
+    ? { bucketSlug: slug, token: projectToken }
+    : {
+        bucketSlug: slug,
+        readKey: readKey || '',
+        writeKey: writeKey || '',
+      };
 
   // If custom workers URL is set, use custom config
   if (customWorkersUrl) {
@@ -84,6 +94,9 @@ export function getSDKClient(bucketSlug?: string): BucketClient | null {
     if (process.env.COSMIC_DEBUG === '1') {
       console.log(`  [DEBUG] SDK using apiEnvironment: ${apiEnv}`);
     }
+  }
+  if (process.env.COSMIC_DEBUG === '1' && projectToken) {
+    console.log('  [DEBUG] SDK using project token');
   }
 
   // Create new client
@@ -144,7 +157,14 @@ export function initSDKClient(
 export function hasSDKClient(): boolean {
   const slug = getCredentialValue('bucketSlug');
   const readKey = getCredentialValue('readKey');
-  return !!(slug && readKey);
+  return !!(slug && (readKey || getProjectToken()));
+}
+
+/**
+ * Short, non-reversible marker for a token, used only for cache keys
+ */
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex').slice(0, 12);
 }
 
 /**

@@ -156,7 +156,7 @@ export function clearBucketCredentials(): void {
  * Check if user is authenticated
  */
 export function isAuthenticated(): boolean {
-  if (process.env.COSMIC_TOKEN) {
+  if (process.env.COSMIC_TOKEN || process.env.COSMIC_PROJECT_TOKEN) {
     return true;
   }
 
@@ -175,6 +175,10 @@ export function isAuthenticated(): boolean {
   }
 
   if (creds.bucketSlug && creds.readKey) {
+    return true;
+  }
+
+  if (creds.projectToken) {
     return true;
   }
 
@@ -230,7 +234,12 @@ export function getWorkersUrl(): string {
  * Get the current bucket slug from context or credentials
  */
 export function getCurrentBucketSlug(): string | undefined {
-  return getConfigValue('currentBucket') || getCredentialValue('bucketSlug');
+  return (
+    getConfigValue('currentBucket') ||
+    getCredentialValue('bucketSlug') ||
+    // Project-token mode in CI: no stored context, just the env
+    (process.env.COSMIC_PROJECT_TOKEN ? process.env.COSMIC_BUCKET_SLUG : undefined)
+  );
 }
 
 /**

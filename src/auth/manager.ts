@@ -13,6 +13,7 @@ import {
 } from '../config/store.js';
 import type { CosmicUser, CosmicCredentials } from '../types.js';
 import { CLI_VERSION } from '../version.js';
+import { personalTokenFromEnv } from './projectToken.js';
 
 // Token expiration buffer (refresh 5 minutes before expiry)
 const TOKEN_EXPIRY_BUFFER = 5 * 60 * 1000;
@@ -224,8 +225,9 @@ export async function authenticateWithToken(
  * Priority: COSMIC_TOKEN env var > stored credentials.
  */
 export async function getAccessToken(): Promise<string | undefined> {
-  if (process.env.COSMIC_TOKEN) {
-    return process.env.COSMIC_TOKEN;
+  const personalToken = personalTokenFromEnv();
+  if (personalToken) {
+    return personalToken;
   }
 
   const creds = getCredentials();
@@ -276,8 +278,8 @@ export function logout(): void {
  * Check if the current auth is user-based (JWT), token-based (PAT), bucket-key
  * based, or agent-signup based.
  */
-export function getAuthType(): 'user' | 'token' | 'bucket' | 'agent' | 'none' {
-  if (process.env.COSMIC_TOKEN) {
+export function getAuthType(): 'user' | 'token' | 'bucket' | 'project' | 'agent' | 'none' {
+  if (personalTokenFromEnv()) {
     return 'token';
   }
 
@@ -295,6 +297,10 @@ export function getAuthType(): 'user' | 'token' | 'bucket' | 'agent' | 'none' {
     return 'bucket';
   }
 
+  if (process.env.COSMIC_PROJECT_TOKEN || creds.projectToken) {
+    return 'project';
+  }
+
   if (creds.agent?.agentKey) {
     return 'agent';
   }
@@ -306,7 +312,7 @@ export function getAuthType(): 'user' | 'token' | 'bucket' | 'agent' | 'none' {
  * Validate the current authentication by making a test API call
  */
 export async function validateAuth(): Promise<boolean> {
-  const token = process.env.COSMIC_TOKEN;
+  const token = personalTokenFromEnv();
   const creds = getCredentials();
   const accessToken = token || creds.accessToken;
 
@@ -339,6 +345,10 @@ export async function validateAuth(): Promise<boolean> {
     return true;
   }
 
+  if (process.env.COSMIC_PROJECT_TOKEN || creds.projectToken) {
+    return true;
+  }
+
   return false;
 }
 
@@ -349,8 +359,9 @@ export async function validateAuth(): Promise<boolean> {
 export function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
 
-  if (process.env.COSMIC_TOKEN) {
-    headers['Authorization'] = `Bearer ${process.env.COSMIC_TOKEN}`;
+  const personalToken = personalTokenFromEnv();
+  if (personalToken) {
+    headers['Authorization'] = `Bearer ${personalToken}`;
     return headers;
   }
 

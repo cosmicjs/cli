@@ -17,7 +17,9 @@ import {
   getAuthType,
   validateAuth,
 } from '../auth/manager.js';
-import { isAuthenticated, getCredentials } from '../config/store.js';
+import { isAuthenticated, getCredentials, getCurrentBucketSlug } from '../config/store.js';
+import { saveProjectToken } from '../auth/projectToken.js';
+import { clearSDKClient } from '../api/sdk.js';
 import { formatContext } from '../config/context.js';
 import * as display from '../utils/display.js';
 import * as prompts from '../utils/prompts.js';
@@ -108,7 +110,32 @@ async function resendVerification(options: { email?: string }): Promise<void> {
 /**
  * Login command
  */
-async function login(options: { email?: string; password?: string; token?: string }): Promise<void> {
+async function login(options: {
+  email?: string;
+  password?: string;
+  token?: string;
+  projectToken?: string;
+  bucket?: string;
+}): Promise<void> {
+  // Project token login: content commands only
+  if (options.projectToken) {
+    try {
+      saveProjectToken(options.projectToken, options.bucket);
+      clearSDKClient();
+      display.success('Saved project token for content commands');
+      display.info(
+        `Objects, media, Object Types, and AI now use this token's scopes. Account commands still need ${chalk.cyan('cosmic login')}.`
+      );
+      if (!options.bucket && !getCurrentBucketSlug()) {
+        display.info(`Pick a Bucket with ${chalk.cyan('cosmic use')}, or set COSMIC_BUCKET_SLUG.`);
+      }
+    } catch (error) {
+      display.error((error as Error).message);
+      process.exit(1);
+    }
+    return;
+  }
+
   // Token-based login
   if (options.token) {
     try {
@@ -284,6 +311,15 @@ async function whoami(): Promise<void> {
     return;
   }
 
+  if (authType === 'project') {
+    display.info('Authenticated with a project API token (content commands only)');
+    if (process.env.COSMIC_PROJECT_TOKEN) {
+      display.info(chalk.dim('(via COSMIC_PROJECT_TOKEN environment variable)'));
+    }
+    display.keyValue('Context', formatContext());
+    return;
+  }
+
   if (authType === 'bucket') {
     display.info('Authenticated with bucket keys');
     display.keyValue('Context', formatContext());
@@ -376,6 +412,11 @@ export function createAuthCommands(program: Command): void {
     .option('-e, --email <email>', 'Email address')
     .option('-p, --password <password>', 'Password')
     .option('-t, --token <token>', 'Personal Access Token (cos_...)')
+    .option(
+      '--project-token <token>',
+      'Project API token (cos_...) for content commands, limited to its scopes'
+    )
+    .option('--bucket <slug>', 'Bucket slug to use with --project-token')
     .action(login);
 
   program

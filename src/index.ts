@@ -43,6 +43,7 @@ import { createTeamCommands } from './commands/team.js';
 import { createDomainsCommands } from './commands/domains.js';
 import { createBillingCommands } from './commands/billing.js';
 import { createShellCommand } from './commands/shell.js';
+import { createTokenCommands } from './commands/token.js';
 import { startChat } from './chat/repl.js';
 import { isAuthenticated } from './config/store.js';
 import { formatContext, getContextInfo } from './config/context.js';
@@ -77,6 +78,7 @@ createWebhooksCommands(program);
 createTeamCommands(program);
 createDomainsCommands(program);
 createBillingCommands(program);
+createTokenCommands(program);
 createShellCommand(program);
 
 // Add chat command (interactive mode)
