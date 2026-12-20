@@ -170,7 +170,8 @@ For content work, especially from an agent or CI job, use a [project API token](
 # Save a project token for content commands
 cosmic login --project-token cos_YOUR_PROJECT_TOKEN --bucket my-bucket
 
-# Or set environment variables (no stored credentials needed)
+# Or set environment variables (no stored credentials needed).
+# COSMIC_TOKEN works too, the same variable the SDKs and MCP server read.
 export COSMIC_PROJECT_TOKEN=cos_YOUR_PROJECT_TOKEN
 export COSMIC_BUCKET_SLUG=my-bucket
 

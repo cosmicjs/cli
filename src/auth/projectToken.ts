@@ -6,8 +6,9 @@
  * the CLI talks to the content API with that token instead of Bucket keys, so
  * an agent or CI job only gets the access the token grants.
  *
- * Priority: COSMIC_PROJECT_TOKEN env var > stored token.
- * COSMIC_TOKEN keeps its meaning as a Personal Access Token for the dashboard API.
+ * Priority: COSMIC_PROJECT_TOKEN env var > stored token. A project token in
+ * COSMIC_TOKEN, as the SDKs and MCP server expect, is copied into
+ * COSMIC_PROJECT_TOKEN at startup by `resolveEnvTokenKind`.
  */
 
 import { getCredentialValue, setCredentials } from '../config/store.js';
