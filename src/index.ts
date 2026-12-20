@@ -47,7 +47,7 @@ import { createTokenCommands } from './commands/token.js';
 import { startChat } from './chat/repl.js';
 import { isAuthenticated } from './config/store.js';
 import { formatContext, getContextInfo } from './config/context.js';
-import { getCurrentUser, getAuthType } from './auth/manager.js';
+import { getCurrentUser, getAuthType, resolveEnvTokenKind } from './auth/manager.js';
 import { CLI_VERSION } from './version.js';
 import { checkClientVersion } from './api/versionCheck.js';
 
@@ -346,6 +346,7 @@ async function main(): Promise<void> {
   try {
     // Non-blocking version check - warns if CLI is outdated but never blocks
     await checkClientVersion();
+    await resolveEnvTokenKind();
 
     await program.parseAsync(process.argv);
   } catch (error) {

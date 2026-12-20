@@ -11,6 +11,7 @@ import {
   isAuthenticated,
   getApiUrl,
 } from '../config/store.js';
+import { createHash } from 'crypto';
 import type { CosmicUser, CosmicCredentials } from '../types.js';
 import { CLI_VERSION } from '../version.js';
 import { personalTokenFromEnv } from './projectToken.js';
@@ -34,6 +35,41 @@ const getCommonHeaders = (): Record<string, string> => ({
   'Origin': 'https://app.cosmicjs.com',
   'User-Agent': `CosmicCLI/${CLI_VERSION}`,
 });
+
+/**
+ * Personal Access Tokens and project tokens share the `cos_` prefix, and the
+ * SDKs and MCP server read a project token from COSMIC_TOKEN. When COSMIC_TOKEN
+ * holds a `cos_` token and COSMIC_PROJECT_TOKEN is unset, ask the dashboard
+ * API which kind it is: it answers a project token with 403. A project token
+ * is copied into COSMIC_PROJECT_TOKEN for this process. The answer is cached
+ * by hash, so each token costs one request.
+ */
+export async function resolveEnvTokenKind(): Promise<void> {
+  const token = process.env.COSMIC_TOKEN?.trim();
+  if (!token?.startsWith('cos_') || process.env.COSMIC_PROJECT_TOKEN) return;
+
+  const key = createHash('sha256').update(token).digest('hex').slice(0, 32);
+  const cached = getCredentials().envTokenKinds?.[key];
+  let kind = cached;
+
+  if (!kind) {
+    try {
+      const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
+        headers: { ...getCommonHeaders(), Authorization: `Bearer ${token}` },
+      });
+      if (response.ok) kind = 'personal';
+      else if (response.status === 403) kind = 'project';
+    } catch {
+      return;
+    }
+    if (!kind) return;
+    setCredentials({
+      envTokenKinds: { ...getCredentials().envTokenKinds, [key]: kind },
+    });
+  }
+
+  if (kind === 'project') process.env.COSMIC_PROJECT_TOKEN = token;
+}
 
 /**
  * Verify email with verification code

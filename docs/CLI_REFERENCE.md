@@ -149,8 +149,8 @@ These options work with all commands:
 | Variable | Description |
 |----------|-------------|
 | `COSMIC_DEBUG=1` | Enable debug output with detailed error information |
-| `COSMIC_TOKEN` | Personal Access Token for account commands |
-| `COSMIC_PROJECT_TOKEN` | Project API token for content commands |
+| `COSMIC_TOKEN` | Personal Access Token for account commands, or a project API token, as the SDKs and MCP server read it. The CLI asks the API which kind it is once per token |
+| `COSMIC_PROJECT_TOKEN` | Project API token for content commands. Takes priority over `COSMIC_TOKEN` |
 | `COSMIC_BUCKET_SLUG` | Bucket to use with `COSMIC_PROJECT_TOKEN` when no Bucket is selected |
 
 ---
@@ -189,7 +189,7 @@ Create tokens at [Account Settings > API Tokens](https://app.cosmicjs.com/accoun
 
 ### Project API tokens
 
-A project token limits content commands to the Buckets, actions, and Object Types you choose. Set it with `cosmic login --project-token`, or with the `COSMIC_PROJECT_TOKEN` and `COSMIC_BUCKET_SLUG` environment variables. `objects`, `media`, `types`, and `ai` commands then use the content API with that token. Account commands still need `cosmic login`. Media folder commands and `types duplicate` also need a login.
+A project token limits content commands to the Buckets, actions, and Object Types you choose. Set it with `cosmic login --project-token`, or with the `COSMIC_PROJECT_TOKEN` (or `COSMIC_TOKEN`) and `COSMIC_BUCKET_SLUG` environment variables. `objects`, `media`, `types`, and `ai` commands then use the content API with that token. Account commands still need `cosmic login`. Media folder commands and `types duplicate` also need a login.
 
 ### `cosmic token exchange`
 

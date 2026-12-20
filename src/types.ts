@@ -26,6 +26,9 @@ export interface CosmicCredentials {
   writeKey?: string;
   // Project API token for content commands (alternative to bucket keys)
   projectToken?: string;
+  // Whether a `cos_` token seen in COSMIC_TOKEN is a Personal Access Token or a
+  // project token, keyed by a SHA-256 prefix of the token
+  envTokenKinds?: Record<string, 'personal' | 'project'>;
   // Agent signup auth (stored after `cosmic agent-signup` so subsequent
   // `cosmic agent-verify` / `cosmic agent-status` calls can re-use the key
   // without the user passing it on the command line).
