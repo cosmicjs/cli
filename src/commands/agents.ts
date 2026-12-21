@@ -17,8 +17,8 @@ import { captureAuthWithDoneButton, formatCookiesForApi, formatLocalStorageForAp
  * Default AI models by agent type
  */
 const DEFAULT_MODELS = {
-  content: 'claude-opus-5',
-  repository: 'claude-opus-5',
+  content: 'claude-opus-5-6',
+  repository: 'claude-opus-5-6',
   computer_use: 'claude-haiku-4-5-20251001',
 } as const;
 

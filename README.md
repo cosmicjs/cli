@@ -571,7 +571,7 @@ cosmic models                        # List all available models
 Set your default model:
 
 ```bash
-cosmic config set defaultModel claude-opus-5
+cosmic config set defaultModel claude-opus-5-6
 ```
 
 Or specify per-command:
@@ -581,7 +581,7 @@ cosmic ai generate --model=gpt-5 "Your prompt"
 ```
 
 **Available models:**
-- **Claude (Anthropic):** `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-fable-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5-20251001`
+- **Claude (Anthropic):** `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-haiku-5-5`
 - **GPT (OpenAI):** `gpt-5`, `gpt-5.2`, `gpt-5-mini`, `gpt-4o`
 - **Gemini (Google):** `gemini-3-pro-preview`
 
