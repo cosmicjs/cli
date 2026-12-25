@@ -44,6 +44,8 @@ import { createDomainsCommands } from './commands/domains.js';
 import { createBillingCommands } from './commands/billing.js';
 import { createShellCommand } from './commands/shell.js';
 import { createTokenCommands } from './commands/token.js';
+import { createApiCommands } from './commands/api.js';
+import { setAssumeYes } from './utils/prompts.js';
 import { startChat } from './chat/repl.js';
 import { isAuthenticated } from './config/store.js';
 import { formatContext, getContextInfo } from './config/context.js';
@@ -59,7 +61,12 @@ program
   .description('AI-powered CLI for Cosmic CMS')
   .version(CLI_VERSION)
   .option('-v, --verbose', 'Enable verbose output')
-  .option('--no-color', 'Disable colored output');
+  .option('--no-color', 'Disable colored output')
+  .option('--yes', 'Approve the requested action without asking');
+
+program.hook('preAction', (_thisCommand, actionCommand) => {
+  setAssumeYes(Boolean(actionCommand.optsWithGlobals().yes));
+});
 
 // Register all command groups
 createAuthCommands(program);
@@ -79,6 +86,7 @@ createTeamCommands(program);
 createDomainsCommands(program);
 createBillingCommands(program);
 createTokenCommands(program);
+createApiCommands(program);
 createShellCommand(program);
 
 // Add chat command (interactive mode)
@@ -307,6 +315,7 @@ program.action(async () => {
     console.log(`  ${chalk.cyan('cosmic agents')}     AI agent operations`);
     console.log(`  ${chalk.cyan('cosmic repos')}      Repository management`);
     console.log(`  ${chalk.cyan('cosmic deploy')}     Deployment operations`);
+    console.log(`  ${chalk.cyan('cosmic api')}        Call any dashboard API route`);
     console.log();
     console.log(`Run ${chalk.cyan('cosmic --help')} for all commands and options.`);
   }

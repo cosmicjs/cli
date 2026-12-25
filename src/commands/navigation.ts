@@ -809,7 +809,7 @@ async function createProject(): Promise<void> {
     // If AI prompt was used, offer to start chat
     if (aiPrompt) {
       display.newline();
-      const startAiChat = await prompts.confirm({
+      const startAiChat = await prompts.offer({
         message: 'Start AI chat to build your content model?',
         initial: true,
       });

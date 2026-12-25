@@ -74,7 +74,7 @@ async function showBillingLink(context: 'manage' | 'setup'): Promise<void> {
   } else {
     display.info(`Set up billing at: ${chalk.cyan(BILLING_URL)}`);
     try {
-      const shouldOpen = await prompts.confirm({
+      const shouldOpen = await prompts.offer({
         message: 'Open billing page in browser?',
         initial: true,
       });
