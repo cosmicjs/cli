@@ -1,5 +1,15 @@
 # @cosmicjs/cli
 
+## 1.14.0
+
+### Minor Changes
+
+- 475bccb: Add `cosmic api` for dashboard API requests, and `--yes` to approve the requested action without asking. When piped input ends before a required answer, commands now fail with a message instead of exiting without doing anything.
+
+### Patch Changes
+
+- 7b8e0bf: Default new agents and AI commands to Claude Opus 5.6 (`claude-opus-5-6`).
+
 ## 1.13.1
 
 ### Patch Changes
