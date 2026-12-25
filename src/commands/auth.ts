@@ -160,7 +160,7 @@ async function login(options: {
     const user = getCurrentUser();
     if (user) {
       display.warning(`Already logged in as ${user.email}`);
-      const shouldLogout = await prompts.confirm({
+      const shouldLogout = await prompts.offer({
         message: 'Do you want to log out and log in with a different account?',
         initial: true,
       });

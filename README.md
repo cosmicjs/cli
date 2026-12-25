@@ -36,6 +36,7 @@ cosmic login && cosmic projects create && cosmic build -p "A recipe blog" && cos
   - [Workflows](#workflows)
   - [Agents](#agents)
   - [AI Generation](#ai-generation)
+  - [Dashboard API](#dashboard-api)
 - [Shortcut Commands](#shortcut-commands)
   - [Content Mode](#content-mode)
   - [Build Mode](#build-mode)
@@ -161,6 +162,16 @@ cosmic whoami
 ```
 
 Create tokens at [Account Settings > API Tokens](https://app.cosmicjs.com/account/api-tokens). The `COSMIC_TOKEN` env var takes priority over stored credentials, making it ideal for CI/CD pipelines.
+
+Call any dashboard API route with the current login:
+
+```bash
+cosmic api GET /users/get
+cosmic api GET /projects/list --header "workspace: WORKSPACE_ID"
+cosmic api POST /domains/DOMAIN_ID/connect --field repository_id=REPO_ID
+```
+
+See [Dashboard API](#dashboard-api).
 
 ### Project API Token
 
@@ -424,6 +435,27 @@ cosmic workflows executions <execId>           # Get execution details
 cosmic workflows executions <execId> --watch   # Watch until complete
 cosmic workflows cancel <execId>               # Cancel execution
 ```
+
+### Dashboard API
+
+`cosmic api` calls any dashboard route that does not have its own command yet. It uses the current login or account token. A project token cannot call it.
+
+```bash
+cosmic api GET /users/get
+cosmic api POST /ai/agents/AGENT_ID/messages --input message.json
+cosmic api PATCH /projects/update --field project_id=PROJECT_ID --field 'data={"title":"New title"}'
+```
+
+| Flag | Does |
+| --- | --- |
+| `-f, --field key=value` | Add a typed JSON body field |
+| `--raw-field key=value` | Add a string JSON body field |
+| `-q, --query key=value` | Add a query parameter |
+| `-H, --header "Name: value"` | Add a request header |
+| `--input file` | Read the JSON body from a file, or `-` for stdin |
+| `-i, --include` | Print the HTTP status before the body |
+
+The path is relative to `https://dapi.cosmicjs.com/v3`. A leading `/v3` is ignored.
 
 ### Agents
 
@@ -718,6 +750,7 @@ All commands support:
 --json          # Output as JSON (for scripting)
 --verbose, -v   # Enable verbose output
 --no-color      # Disable colored output
+--yes           # Approve the requested action without asking
 ```
 
 ## Environment Variables

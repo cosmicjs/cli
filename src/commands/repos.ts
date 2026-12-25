@@ -429,7 +429,7 @@ async function createEnvFile(targetDir: string, bucketSlug: string): Promise<voi
   try {
     // Check if .env already exists and has content
     if (existsSync(targetEnvPath)) {
-      const shouldOverwrite = await prompts.confirm({
+      const shouldOverwrite = await prompts.offer({
         message: `${envFileName} already exists. Overwrite?`,
         initial: false,
       });

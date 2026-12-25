@@ -380,7 +380,7 @@ async function createAgent(options: {
       await runAgent(agent.id, { json: options.json });
     } else if (isRepository) {
       display.newline();
-      const shouldRun = await prompts.confirm({
+      const shouldRun = await prompts.offer({
         message: 'Run the agent now?',
         initial: true,
       });
