@@ -81,7 +81,9 @@ function getClient(): AxiosInstance {
         if (error.response) {
           const data = error.response.data as Record<string, unknown>;
           const message = (data?.message as string) || (data?.error as string) || error.message;
-          throw new Error(message);
+          // Named httpStatus because the AI commands read `status` 402 as "out
+          // of tokens", which is wrong for other payment errors.
+          throw Object.assign(new Error(message), { httpStatus: error.response.status });
         }
         throw error;
       }

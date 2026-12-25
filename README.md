@@ -325,10 +325,10 @@ cosmic billing usage                          # Show project usage statistics
 cosmic billing open                           # Open billing page in browser
 cosmic billing portal                         # Open Stripe billing portal in browser
 cosmic billing plans list                     # List available plans with pricing
-cosmic billing plans subscribe                # Subscribe to a plan (interactive, with confirmation)
+cosmic billing plans subscribe                # Subscribe to a plan (shows the charge, then confirms)
 cosmic billing plans cancel                   # Cancel plan subscription
 cosmic billing addons list                    # List addons with current quantities
-cosmic billing addons subscribe               # Subscribe/update addons (interactive, with confirmation)
+cosmic billing addons subscribe               # Subscribe/update addons (shows the charge, then confirms)
 cosmic billing addons cancel <addonId>        # Cancel addon subscription
 ```
 

@@ -779,12 +779,13 @@ cosmic billing plans list --json
 
 #### `cosmic billing plans subscribe`
 
-Subscribe to a plan. Shows an interactive plan picker if no price ID is provided. Requires confirmation before proceeding.
+Subscribe to a plan. Shows an interactive plan picker if no price ID is provided. Shows what is due today and what comes next, then asks before charging the card on file. See [Paying from scripts and agents](#paying-from-scripts-and-agents).
 
 ```bash
 cosmic billing plans subscribe
 cosmic billing plans upgrade                 # Alias
 cosmic billing plans subscribe --price-id price_123abc
+cosmic billing plans subscribe --price-id price_123abc --json --yes
 ```
 
 **Options:**
@@ -832,7 +833,7 @@ Subscribe to an addon. Shows an interactive picker with current subscription sta
 cosmic billing addons subscribe
 cosmic billing addons add                    # Alias
 cosmic billing addons subscribe --addon-id prod_123 --price-id price_456
-cosmic billing addons subscribe -q 5        # Set quantity for per-unit addons
+cosmic billing addons subscribe --addon-id prod_123 -q 5   # Set the total for a per-unit addon
 ```
 
 **Options:**
@@ -857,6 +858,21 @@ cosmic billing addons cancel <addonId> --force
 | Option | Description |
 |--------|-------------|
 | `-f, --force` | Skip confirmation |
+
+### Paying from scripts and agents
+
+`plans subscribe` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
+
+| Result | Exit code | JSON |
+|--------|-----------|------|
+| Bought | 0 | `status: "applied"`, `message`, `charge` |
+| The bank needs the cardholder to confirm | 0 | `status: "payment_required"`, `message`, `payment_url`, `charge` |
+| `--yes` is missing | 1 | `error.code: "confirmation_required"`, `charge` |
+| No card on file, or it was declined | 1 | `error.code: "card_required"`, `billing_url` |
+
+With `payment_required`, nothing has changed yet. Send `payment_url` to the cardholder rather than running the command again, which would replace that payment with a new one.
+
+`-q` sets the total, not the number to add, and `0` cancels. AI token quantities are in millions, and setting input or output tokens leaves the other as it is.
 
 ### `cosmic billing open`
 

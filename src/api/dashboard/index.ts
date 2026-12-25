@@ -225,11 +225,16 @@ export {
   addProjectUserAddon,
   addProjectBucketAddon,
   addProjectAITokensAddon,
+  addProjectObjectsAddon,
+  previewProjectCharge,
   getProjectBillingPortalUrl,
   getProjectUsage,
   type Plan,
   type Addon,
   type ProjectUsageResponse,
+  type BillingChangeResult,
+  type ChargePreview,
+  type ChargePreviewRequest,
 } from './billing.js';
 
 // AI

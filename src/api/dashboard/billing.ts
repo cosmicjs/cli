@@ -101,9 +101,54 @@ export interface ProjectUsageResponse {
   };
 }
 
+/**
+ * The result of a plan or add-on change. With `requires_action`, nothing has
+ * changed yet: the bank wants the cardholder to confirm on Stripe's page, and
+ * the change applies once they do.
+ */
+export interface BillingChangeResult {
+  message: string;
+  requires_action?: boolean;
+  hosted_invoice_url?: string;
+}
+
+export type ChargePreviewRequest =
+  | { type: 'plan'; price_id: string }
+  | { type: 'addon'; addon_id: string; price_id: string }
+  | { type: 'additional'; key: 'additional_user' | 'additional_bucket'; quantity: number }
+  | { type: 'ai_tokens'; input_tokens: number; output_tokens: number }
+  | { type: 'objects'; packs: number };
+
+export interface ChargePreview {
+  mode: string;
+  currency?: string;
+  due_today: number;
+  credit: number;
+  recurring_amount: number;
+  interval: string | null;
+  next_charge_date: string | null;
+  next_charge_amount: number | null;
+  trial_days: number | null;
+}
+
 // ============================================================================
 // Project Billing API Functions
 // ============================================================================
+
+/**
+ * What a change will charge. Null when there is no billing account yet, so
+ * there is no card to charge.
+ */
+export async function previewProjectCharge(
+  projectId: string,
+  change: ChargePreviewRequest
+): Promise<ChargePreview | null> {
+  const response = await post<{ preview: ChargePreview | null }>('/projects/previewCharge', {
+    project_id: projectId,
+    ...change,
+  });
+  return response.preview;
+}
 
 export async function listProjectPlans(
   projectId: string
@@ -118,8 +163,8 @@ export async function listProjectPlans(
 export async function addProjectPlanSubscription(
   projectId: string,
   priceId: string
-): Promise<{ message: string }> {
-  const response = await post<{ message: string }>('/projects/addPlanSubscription', {
+): Promise<BillingChangeResult> {
+  const response = await post<BillingChangeResult>('/projects/addPlanSubscription', {
     project_id: projectId,
     price_id: priceId,
   });
@@ -148,18 +193,13 @@ export async function listProjectAddons(
 export async function addProjectAddonSubscription(
   projectId: string,
   addonId: string,
-  priceId: string,
-  quantity?: number
-): Promise<{ message: string }> {
-  const body: Record<string, unknown> = {
+  priceId: string
+): Promise<BillingChangeResult> {
+  const response = await post<BillingChangeResult>('/projects/addAddonSubscription', {
     project_id: projectId,
     addon_id: addonId,
     price_id: priceId,
-  };
-  if (quantity !== undefined) {
-    body.quantity = quantity;
-  }
-  const response = await post<{ message: string }>('/projects/addAddonSubscription', body);
+  });
   return response;
 }
 
@@ -176,8 +216,8 @@ export async function cancelProjectAddonSubscription(
 export async function addProjectUserAddon(
   projectId: string,
   quantity: number
-): Promise<{ message: string }> {
-  const response = await post<{ message: string }>('/projects/addUserAddon', {
+): Promise<BillingChangeResult> {
+  const response = await post<BillingChangeResult>('/projects/addUserAddon', {
     project_id: projectId,
     quantity,
   });
@@ -187,8 +227,8 @@ export async function addProjectUserAddon(
 export async function addProjectBucketAddon(
   projectId: string,
   quantity: number
-): Promise<{ message: string }> {
-  const response = await post<{ message: string }>('/projects/addBucketAddon', {
+): Promise<BillingChangeResult> {
+  const response = await post<BillingChangeResult>('/projects/addBucketAddon', {
     project_id: projectId,
     quantity,
   });
@@ -199,11 +239,22 @@ export async function addProjectAITokensAddon(
   projectId: string,
   inputTokens: number,
   outputTokens: number
-): Promise<{ message: string }> {
-  const response = await post<{ message: string }>('/projects/addAITokensAddon', {
+): Promise<BillingChangeResult> {
+  const response = await post<BillingChangeResult>('/projects/addAITokensAddon', {
     project_id: projectId,
     input_tokens: inputTokens,
     output_tokens: outputTokens,
+  });
+  return response;
+}
+
+export async function addProjectObjectsAddon(
+  projectId: string,
+  packs: number
+): Promise<BillingChangeResult> {
+  const response = await post<BillingChangeResult>('/projects/addObjectsAddon', {
+    project_id: projectId,
+    packs,
   });
   return response;
 }
