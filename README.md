@@ -142,7 +142,7 @@ cosmic agent-keys
 cosmic agent-use
 ```
 
-Add `--json` to `agent-signup`, `agent-verify`, or `agent-status` for output a script can read. Signup's JSON includes the full bucket keys, and a failure prints `{"error": {"message", "code", "status"}}` and exits 1.
+Add `--json` to `agent-signup`, `agent-verify`, or `agent-status` for output a script can read. Signup's JSON includes the full bucket keys, verify's includes `dashboard_url` for the human to open, and a failure prints `{"error": {"message", "code", "status"}}` and exits 1.
 
 `agent-signup` stores three credentials in `~/.cosmic/credentials.json`:
 

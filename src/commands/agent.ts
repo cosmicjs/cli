@@ -292,7 +292,14 @@ async function agentVerifyCommand(
     }
 
     if (options.json) {
-      display.json({ auth_type: result.auth_type, claim_status: result.claim_status });
+      display.json({
+        auth_type: result.auth_type,
+        claim_status: result.claim_status,
+        ...(result.dashboard_url && {
+          dashboard_url: result.dashboard_url,
+          dashboard_url_expires_at: result.dashboard_url_expires_at,
+        }),
+      });
       return;
     }
 
