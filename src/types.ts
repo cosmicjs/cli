@@ -84,6 +84,9 @@ export interface Project {
     input_tokens?: number;
     output_tokens?: number;
   };
+  additional_objects?: {
+    packs?: number;
+  };
   buckets?: Bucket[];
 }
 
