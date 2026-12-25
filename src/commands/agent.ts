@@ -29,6 +29,7 @@ import {
   setCredentials,
   setContext,
   clearConfigValue,
+  clearLogin,
 } from '../config/store.js';
 import { clearSDKClient } from '../api/sdk.js';
 import { formatContext } from '../config/context.js';
@@ -91,6 +92,20 @@ function activateAgentSession(input: ActivateInput): void {
 
   clearSDKClient();
 }
+
+/**
+ * True when a person's login is saved: an account token, or an email login.
+ * Agent sessions are marked with first_name 'Agent' by activateAgentSession.
+ * Matching on email isn't enough, because the person who takes over an agent's
+ * account signs in with the same email.
+ */
+export function hasPersonalLogin(): boolean {
+  const { accessToken, user } = getCredentials();
+  if (!accessToken) return false;
+  return accessToken.startsWith('cos_') || user?.first_name !== 'Agent';
+}
+
+const SESSION_ENDED_MESSAGE = `The agent session has ended because a person now controls this account. Bucket keys still work. For account commands, run ${chalk.cyan('cosmic login')}.`;
 
 const DEFAULT_AGENT_ID = 'cosmic-cli';
 
@@ -278,7 +293,7 @@ async function agentVerifyCommand(
       },
     });
 
-    if (result.access_token) {
+    if (result.access_token && !hasPersonalLogin()) {
       activateAgentSession({
         accessToken: result.access_token,
         authType: result.auth_type,
@@ -326,15 +341,12 @@ async function agentStatusCommand(options: JsonOption = {}): Promise<void> {
     const result = await getAgentStatus(creds.agent.agentKey);
     spinner.stop();
 
-    // If the server returned a fresh access_token and we're already running
-    // as this agent session (or have nothing else active), refresh the
-    // top-level JWT so it doesn't expire silently.
-    if (result.access_token) {
-      const credsNow = getCredentials();
-      const sameSession =
-        credsNow.user?.email === result.human_email ||
-        !credsNow.accessToken;
-      if (sameSession) {
+    // Refresh the agent session so it doesn't expire silently. A person's login
+    // is never replaced.
+    const personalLogin = hasPersonalLogin();
+    const sessionEnded = !result.access_token;
+    if (!personalLogin) {
+      if (result.access_token) {
         activateAgentSession({
           accessToken: result.access_token,
           authType: result.auth_type,
@@ -345,6 +357,8 @@ async function agentStatusCommand(options: JsonOption = {}): Promise<void> {
           projectName: result.project?.name,
           projectId: result.project?.id ?? creds.agent.projectId,
         });
+      } else {
+        clearLogin();
       }
     }
 
@@ -375,6 +389,10 @@ async function agentStatusCommand(options: JsonOption = {}): Promise<void> {
         `${result.auto_delete_after_days} days (unless claimed)`,
       );
     }
+    if (sessionEnded && !personalLogin) {
+      display.newline();
+      display.info(SESSION_ENDED_MESSAGE);
+    }
   } catch (error) {
     spinner.fail('Failed to fetch agent status');
     if (options.json) {
@@ -403,22 +421,29 @@ async function agentUseCommand(): Promise<void> {
     process.exit(1);
   }
 
-  // Fetch a fresh access_token via /agents/status so the user JWT is current
-  // and we can install it as the active session. The agent_key is durable;
-  // the access_token rotates on every /status call (cheap, low-risk).
+  // A login for the agent's own account already reaches this project, so only
+  // the bucket and its keys change. Any other login can't, so switch to the
+  // agent session with a fresh access_token.
+  const previousLogin = hasPersonalLogin() ? creds.user?.email : undefined;
+  const keepLogin = previousLogin !== undefined && previousLogin === agent.humanEmail;
   let accessToken: string | undefined;
   let authType: 'unclaimed' | 'verified' = agent.authType ?? 'unclaimed';
-  try {
-    spinner.start('Refreshing agent session...');
-    const status = await getAgentStatus(agent.agentKey);
-    spinner.stop();
-    accessToken = status.access_token;
-    authType = status.auth_type;
-  } catch (error) {
-    spinner.stop();
-    display.dim(
-      `Could not refresh access token (${(error as Error).message}); switching with bucket keys only.`,
-    );
+  let sessionEnded = false;
+  if (!keepLogin) {
+    try {
+      spinner.start('Refreshing agent session...');
+      const status = await getAgentStatus(agent.agentKey);
+      spinner.stop();
+      accessToken = status.access_token;
+      authType = status.auth_type;
+      sessionEnded = !accessToken;
+    } catch (error) {
+      spinner.stop();
+      sessionEnded = (error as { status?: number }).status === 401;
+      display.dim(
+        `Could not refresh access token (${(error as Error).message}); switching with bucket keys only.`,
+      );
+    }
   }
 
   if (accessToken) {
@@ -433,6 +458,7 @@ async function agentUseCommand(): Promise<void> {
       projectId: agent.projectId,
     });
   } else {
+    if (sessionEnded && !hasPersonalLogin()) clearLogin();
     setCredentials({
       bucketSlug: agent.bucketSlug,
       readKey: agent.readKey,
@@ -457,6 +483,15 @@ async function agentUseCommand(): Promise<void> {
     display.dim(
       `User-level Dashboard API access enabled. ${authType === 'unclaimed' ? 'Unclaimed limits still apply until you run cosmic agent-verify.' : 'Standard plan limits apply.'}`,
     );
+    if (previousLogin) {
+      display.info(
+        `Previous login as ${chalk.cyan(previousLogin)} was replaced. Run ${chalk.cyan('cosmic login')} to switch back.`,
+      );
+    }
+  } else if (keepLogin) {
+    display.dim('Your current login was kept for account commands.');
+  } else if (sessionEnded) {
+    display.info(SESSION_ENDED_MESSAGE);
   } else {
     display.dim(
       `Run ${chalk.cyan('cosmic agent-status')} to check claim state and refresh your session.`,

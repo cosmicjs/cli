@@ -389,6 +389,25 @@ export async function validateAuth(): Promise<boolean> {
 }
 
 /**
+ * Ask the dashboard API whether the current login still works. Unlike
+ * validateAuth, this changes nothing and tells a refused login apart from a
+ * network failure.
+ */
+export async function checkLogin(): Promise<'valid' | 'rejected' | 'unknown'> {
+  const accessToken = personalTokenFromEnv() || getCredentials().accessToken;
+  if (!accessToken) return 'rejected';
+  try {
+    const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
+      headers: { ...getCommonHeaders(), Authorization: `Bearer ${accessToken}` },
+    });
+    if (response.ok) return 'valid';
+    return response.status === 401 || response.status === 403 ? 'rejected' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
  * Get auth headers for API requests.
  * Priority: COSMIC_TOKEN env var > stored credentials.
  */

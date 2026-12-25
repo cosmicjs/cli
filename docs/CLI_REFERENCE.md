@@ -229,7 +229,7 @@ cosmic logout
 
 ### `cosmic whoami`
 
-Show current authenticated user.
+Show the current login and check it with the server. Exits 1 if the login was rejected.
 
 ```bash
 cosmic whoami
