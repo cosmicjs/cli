@@ -29,7 +29,8 @@ export function formatElapsedTime(ms: number): string {
 export async function pollDeploymentStatus(
   bucketSlug: string,
   vercelProjectId: string,
-  repositoryUrl?: string
+  repositoryUrl?: string,
+  previousDeploymentId?: string
 ): Promise<{ success: boolean; url?: string; error?: string; deploymentId?: string; logs?: DeploymentLog[] }> {
   const POLL_INTERVAL = 5000; // 5 seconds
   const TIMEOUT = 300000; // 5 minutes
@@ -51,8 +52,12 @@ export async function pollDeploymentStatus(
         console.log(`\n[DEBUG] Deployment response: ${JSON.stringify(response, null, 2)}`);
       }
 
-      if (!response.success || !response.deployment) {
-        // No deployment found yet, keep waiting
+      if (
+        !response.success ||
+        !response.deployment ||
+        (previousDeploymentId && response.deployment.deploymentId === previousDeploymentId)
+      ) {
+        // The new deployment has not started yet, keep waiting
         const elapsed = formatElapsedTime(Date.now() - startTime);
         dotCount = (dotCount + 1) % 4;
         const dots = '.'.repeat(dotCount + 1);

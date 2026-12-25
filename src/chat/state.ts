@@ -43,6 +43,7 @@ class ChatState {
     owner: string;
     name: string;
     branch: string;
+    vercelProjectId?: string;
   } | null = null;
 
   /** Last successful deployment URL (for "open" command) */

@@ -14,7 +14,6 @@ import { getSDKClient, hasSDKClient, getBucketKeys, getApiEnv } from '../api/sdk
 import {
   listRepositories,
   streamingRepositoryUpdate,
-  commitPendingOperations,
   deployRepository,
   createAgent,
   createWorkflow,
@@ -51,6 +50,7 @@ import { installContentToCosmic } from './contentInstaller.js';
 import { fetchContextData, tryFetchBucketKeys, detectCosmicContentMention, offerContentGeneration } from './context.js';
 import { getSystemPrompt } from './prompts.js';
 import { executeAction } from './actions.js';
+import { commitPendingChanges } from './pendingCommit.js';
 
 /**
  * Start the interactive chat
@@ -154,6 +154,7 @@ export async function startChat(options: ChatOptions): Promise<void> {
           owner: repo.repository_owner || 'cosmic-community',
           name: repo.repository_name || '',
           branch: options.repoBranch || repo.default_branch || 'main',
+          vercelProjectId: repo.vercel_project_id,
         };
       } else if (repositories.length === 1) {
         const repo = repositories[0];
@@ -162,6 +163,7 @@ export async function startChat(options: ChatOptions): Promise<void> {
           owner: repo.repository_owner || 'cosmic-community',
           name: repo.repository_name || '',
           branch: options.repoBranch || repo.default_branch || 'main',
+          vercelProjectId: repo.vercel_project_id,
         };
       } else {
         // Show selection menu
@@ -196,6 +198,7 @@ export async function startChat(options: ChatOptions): Promise<void> {
           owner: repo.repository_owner || 'cosmic-community',
           name: repo.repository_name || '',
           branch: options.repoBranch || repo.default_branch || 'main',
+          vercelProjectId: repo.vercel_project_id,
         };
       }
 
@@ -911,9 +914,6 @@ async function processMessage(
           console.log(chalk.yellow('  ⏸️  Code Changes Ready - Deployment Paused'));
           console.log(chalk.dim('  Your code changes have been prepared but NOT committed yet.'));
           console.log(chalk.dim('  Configure the required environment variables below, then we will commit and deploy.'));
-        } else if (fileCount > 0) {
-          console.log(chalk.green(`  ✓ Updated ${fileCount} file(s)`));
-          console.log(chalk.dim(`  Changes pushed to ${state.currentRepo.owner}/${state.currentRepo.name}`));
         }
 
         response = {
@@ -1009,51 +1009,30 @@ async function processMessage(
           }
         }
 
-        // If commit was blocked, now commit after env vars are configured
-        let skipDeploymentPolling = false;
+        // Nothing is in the repository until the prepared changes are committed
+        let skipDeploymentPolling = true;
+        let previousDeploymentId: string | undefined;
 
-        if (envVarsArePending && pendingOps) {
-          if (!envVarsConfigured && envVarsToHandle.length > 0) {
-            console.log();
-            console.log(chalk.yellow('  ⚠ Deployment cancelled - environment variables not configured'));
-            console.log(chalk.dim('  Your code changes have NOT been committed. Configure the required'));
-            console.log(chalk.dim('  environment variables and run "cosmic update" again to deploy.'));
-            skipDeploymentPolling = true;
-          } else {
-            console.log();
-            console.log(chalk.cyan('  📤 Committing changes...'));
-
-            try {
-              const commitResult = await commitPendingOperations({
-                bucketSlug,
-                operations: pendingOps.operations,
-                commitMessage: pendingOps.commit_message,
-                branch: pendingOps.branch,
-                repoFullName: pendingOps.repo_full_name,
-                repositoryId: state.currentRepo.id,
-              });
-
-              if (commitResult.success) {
-                console.log(chalk.green('  ✓ Changes committed successfully'));
-                if (commitResult.commit_url) {
-                  console.log(chalk.dim(`  ${commitResult.commit_url}`));
-                }
-
-                console.log();
-                console.log(chalk.yellow('  Checking for Vercel deployment...'));
-              } else {
-                console.log(chalk.red(`  ✗ Failed to commit changes: ${commitResult.message || commitResult.error}`));
-                console.log(chalk.dim('  You may need to run "cosmic update" again to retry.'));
-                skipDeploymentPolling = true;
-              }
-            } catch (commitError) {
-              console.log(chalk.red(`  ✗ Commit error: ${(commitError as Error).message}`));
-              skipDeploymentPolling = true;
-            }
-          }
-        } else {
+        if (pendingOps && envVarsArePending && !envVarsConfigured && envVarsToHandle.length > 0) {
           console.log();
-          console.log(chalk.yellow('  Checking for Vercel deployment...'));
+          console.log(chalk.yellow('  ⚠ Deployment cancelled - environment variables not configured'));
+          console.log(chalk.dim('  Your code changes have NOT been committed. Configure the required'));
+          console.log(chalk.dim('  environment variables and run "cosmic update" again to deploy.'));
+        } else if (pendingOps && result.contentPending) {
+          console.log();
+          console.log(chalk.yellow('  ⚠ Your code changes have NOT been committed.'));
+          console.log(chalk.dim('  They need new content first. Add it with "cosmic content", then run "cosmic update" again.'));
+        } else if (pendingOps) {
+          const commit = await commitPendingChanges(bucketSlug, state.currentRepo, pendingOps);
+          if (commit.committed) {
+            skipDeploymentPolling = false;
+            previousDeploymentId = commit.previousDeploymentId;
+            console.log();
+            console.log(chalk.yellow('  Checking for Vercel deployment...'));
+          }
+        } else if (!state.isAskMode) {
+          console.log();
+          console.log(chalk.yellow('  No code changes were made.'));
         }
 
         if (skipDeploymentPolling) {
@@ -1071,8 +1050,9 @@ async function processMessage(
             try {
               const deployResult = await pollDeploymentStatus(
                 bucketSlug,
-                state.currentRepo.name,
-                `https://github.com/${state.currentRepo.owner}/${state.currentRepo.name}`
+                state.currentRepo.vercelProjectId || '',
+                `https://github.com/${state.currentRepo.owner}/${state.currentRepo.name}`,
+                previousDeploymentId
               );
 
               if (deployResult.success) {
@@ -1106,11 +1086,12 @@ async function processMessage(
                   let chunkQuietTimer2: ReturnType<typeof setTimeout> | null = null;
                   let codeSpinnerActive2 = false;
 
-                  await streamingRepositoryUpdate({
+                  const fix = await streamingRepositoryUpdate({
                     repositoryOwner: state.currentRepo!.owner,
                     repositoryName: state.currentRepo!.name,
                     repositoryId: state.currentRepo!.id,
                     bucketSlug,
+                    branch: state.currentRepo!.branch,
                     messages: [{
                       role: 'user',
                       content: userMessage,
@@ -1137,14 +1118,13 @@ async function processMessage(
                     onComplete: () => {
                       if (chunkQuietTimer2) clearTimeout(chunkQuietTimer2);
                       if (codeSpinnerActive2) {
-                        spinner.succeed('AI has pushed fixes to the repository.');
+                        spinner.succeed('AI has prepared fixes.');
                         codeSpinnerActive2 = false;
                       } else {
                         console.log();
                         console.log();
-                        console.log(chalk.green('  ✓ AI has pushed fixes to the repository.'));
+                        console.log(chalk.green('  ✓ AI has prepared fixes.'));
                       }
-                      console.log(chalk.dim('  Vercel will automatically redeploy with the fixes.'));
                       console.log();
                     },
                     onError: (error) => {
@@ -1158,6 +1138,18 @@ async function processMessage(
                       console.log();
                     },
                   });
+
+                  if (!fix.pendingOperations || fix.envVarsPending || fix.contentPending) {
+                    console.log(chalk.yellow('  The fixes were not committed.'));
+                    keepFixing = false;
+                    break;
+                  }
+                  const commit = await commitPendingChanges(bucketSlug, state.currentRepo!, fix.pendingOperations);
+                  if (!commit.committed) {
+                    keepFixing = false;
+                    break;
+                  }
+                  previousDeploymentId = commit.previousDeploymentId;
 
                   console.log(chalk.dim('  Waiting for new deployment to start...'));
                   await new Promise(resolve => setTimeout(resolve, 10000));
@@ -1271,7 +1263,7 @@ async function processMessage(
 
                         await pollDeploymentStatus(
                           bucketSlug,
-                          state.currentRepo.name,
+                          state.currentRepo.vercelProjectId || '',
                           `https://github.com/${state.currentRepo.owner}/${state.currentRepo.name}`
                         );
                       } catch (deployError) {
