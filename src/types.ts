@@ -63,6 +63,17 @@ export interface Workspace {
   slug: string;
   created_at: string;
   modified_at?: string;
+  billing_info?: { price_id?: string } | null;
+  additional_projects?: number;
+  additional_buckets?: number;
+  additional_users?: number;
+  additional_ai_tokens?: {
+    input_tokens?: number;
+    output_tokens?: number;
+  };
+  additional_objects?: {
+    packs?: number;
+  };
 }
 
 // Project types

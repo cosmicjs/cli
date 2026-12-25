@@ -337,6 +337,8 @@ cosmic billing addons subscribe               # Subscribe/update addons (shows t
 cosmic billing addons cancel <addonId>        # Cancel addon subscription
 ```
 
+> Add `--workspace` to `upgrade`, `buy-tokens`, `payment`, `plans list`, or an `addons` command to bill the current workspace. Add `--link` to `upgrade`, `buy-tokens`, or `addons subscribe` to pay on Stripe's page.
+
 > Quantity-based addons (users, buckets, AI tokens) are handled through `addons subscribe` -- it prompts for quantities, defaults to current values, and manages AI input/output tokens together.
 
 ### Repositories

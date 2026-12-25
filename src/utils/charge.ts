@@ -8,6 +8,7 @@ import type { Addon, ChargePreview, Plan, TokenPack } from '../api/dashboard/bil
 export type QuantityAddon =
   | 'users'
   | 'buckets'
+  | 'projects'
   | 'objects'
   | 'ai_input'
   | 'ai_output'
@@ -26,6 +27,7 @@ export function quantityAddon(addon: Pick<Addon, 'name' | 'is_additional'>): Qua
   }
   if (name.includes('object')) return 'objects';
   if (name.includes('bucket')) return 'buckets';
+  if (name.includes('project')) return 'projects';
   if (name.includes('team') || name.includes('user')) return 'users';
   return 'unknown';
 }
@@ -38,8 +40,11 @@ export interface PlanPrice {
   current: boolean;
 }
 
-/** Every paid price a project can move to or is on. */
-export function paidPlanPrices(plans: Plan[]): PlanPrice[] {
+/**
+ * Every paid price a project or workspace can move to or is on. Workspace
+ * plans don't say which is current, so its price ID is passed in.
+ */
+export function paidPlanPrices(plans: Plan[], currentPriceId?: string): PlanPrice[] {
   return plans.flatMap((plan) =>
     Object.entries(plan.pricing || {})
       .filter(([, price]) => price.amount > 0)
@@ -48,12 +53,12 @@ export function paidPlanPrices(plans: Plan[]): PlanPrice[] {
         planName: plan.name,
         interval,
         amount: price.amount,
-        current: price.is_subscribed,
+        current: price.is_subscribed || price.id === currentPriceId,
       }))
   );
 }
 
-/** The price for a plan name such as "team", or undefined. */
+/** The price for a plan name such as "team", or "small" for Small Workspace. */
 export function findPlanPrice(
   prices: PlanPrice[],
   planName: string,
@@ -61,7 +66,9 @@ export function findPlanPrice(
 ): PlanPrice | undefined {
   const wanted = planName.trim().toLowerCase();
   return prices.find(
-    (price) => price.planName.toLowerCase() === wanted && price.interval === interval
+    (price) =>
+      price.planName.toLowerCase().replace(/ workspace$/, '') ===
+        wanted.replace(/ workspace$/, '') && price.interval === interval
   );
 }
 

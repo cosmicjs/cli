@@ -1,6 +1,6 @@
 /**
  * Dashboard API - Billing
- * Plan, addon, and usage management for projects
+ * Plan, addon, and usage management for projects and workspaces
  */
 
 import { get, post, del } from '../client.js';
@@ -8,6 +8,12 @@ import { get, post, del } from '../client.js';
 // ============================================================================
 // Types
 // ============================================================================
+
+/** What is billed: a project, or a workspace. */
+export interface BillingTarget {
+  type: 'project' | 'workspace';
+  id: string;
+}
 
 export interface PlanPricing {
   id: string;
@@ -112,10 +118,12 @@ export interface BillingChangeResult {
   hosted_invoice_url?: string;
 }
 
+export type AdditionalItem = 'additional_user' | 'additional_bucket' | 'additional_project';
+
 export type ChargePreviewRequest =
   | { type: 'plan'; price_id: string }
   | { type: 'addon'; addon_id: string; price_id: string }
-  | { type: 'additional'; key: 'additional_user' | 'additional_bucket'; quantity: number }
+  | { type: 'additional'; key: AdditionalItem; quantity: number }
   | { type: 'ai_tokens'; input_tokens: number; output_tokens: number }
   | { type: 'objects'; packs: number };
 
@@ -138,9 +146,7 @@ export interface TokenPack {
   price: { id: string; amount: number; currency: string };
 }
 
-export type PaymentLinkRequest =
-  | { type: 'plan'; price_id: string }
-  | { type: 'token_pack'; package_id: string };
+export type PaymentLinkRequest = ChargePreviewRequest | { type: 'token_pack'; package_id: string };
 
 export type PaymentLinkStatus =
   | 'open'
@@ -150,7 +156,7 @@ export type PaymentLinkStatus =
   | 'refunded'
   | 'canceled';
 
-/** A Stripe page where someone can pay for one plan or token pack. */
+/** A Stripe page where someone can pay for one plan, token pack, or add-on. */
 export interface PaymentLink {
   id: string;
   type: PaymentLinkRequest['type'];
@@ -161,43 +167,51 @@ export interface PaymentLink {
 }
 
 // ============================================================================
-// Project Billing API Functions
+// Billing API Functions
 // ============================================================================
+
+const billingRoute = ({ type }: BillingTarget, route: string): string =>
+  `${type === 'workspace' ? '/workspaceBillings' : '/projects'}/${route}`;
+
+const targetId = ({ type, id }: BillingTarget): Record<string, string> => ({
+  [`${type}_id`]: id,
+});
+
+const change = (
+  target: BillingTarget,
+  route: string,
+  fields: Record<string, unknown>
+): Promise<BillingChangeResult> =>
+  post<BillingChangeResult>(billingRoute(target, route), { ...targetId(target), ...fields });
 
 /**
  * What a change will charge. Null when there is no billing account yet, so
  * there is no card to charge.
  */
-export async function previewProjectCharge(
-  projectId: string,
-  change: ChargePreviewRequest
+export async function previewCharge(
+  target: BillingTarget,
+  request: ChargePreviewRequest
 ): Promise<ChargePreview | null> {
-  const response = await post<{ preview: ChargePreview | null }>('/projects/previewCharge', {
-    project_id: projectId,
-    ...change,
-  });
+  const response = await post<{ preview: ChargePreview | null }>(
+    billingRoute(target, 'previewCharge'),
+    { ...targetId(target), ...request }
+  );
   return response.preview;
 }
 
-export async function listProjectPlans(
-  projectId: string
-): Promise<Plan[]> {
-  const response = await get<{ plans: Plan[] }>(
-    '/projects/listPlans',
-    { params: { project_id: projectId } }
-  );
+/** Workspace plans don't say which one is current. `paidPlanPrices` takes that. */
+export async function listPlans(target: BillingTarget): Promise<Plan[]> {
+  const response = await get<{ plans: Plan[] }>(billingRoute(target, 'listPlans'), {
+    params: targetId(target),
+  });
   return response.plans || [];
 }
 
-export async function addProjectPlanSubscription(
-  projectId: string,
+export async function addPlanSubscription(
+  target: BillingTarget,
   priceId: string
 ): Promise<BillingChangeResult> {
-  const response = await post<BillingChangeResult>('/projects/addPlanSubscription', {
-    project_id: projectId,
-    price_id: priceId,
-  });
-  return response;
+  return change(target, 'addPlanSubscription', { price_id: priceId });
 }
 
 export async function cancelProjectPlanSubscription(
@@ -209,83 +223,60 @@ export async function cancelProjectPlanSubscription(
   return response;
 }
 
-export async function listProjectAddons(
-  projectId: string
-): Promise<Addon[]> {
-  const response = await get<{ addons: Addon[] }>(
-    '/projects/listAddons',
-    { params: { project_id: projectId } }
-  );
+export async function listAddons(target: BillingTarget): Promise<Addon[]> {
+  const response = await get<{ addons: Addon[] }>(billingRoute(target, 'listAddons'), {
+    params: targetId(target),
+  });
   return response.addons || [];
 }
 
-export async function addProjectAddonSubscription(
-  projectId: string,
+export async function addAddonSubscription(
+  target: BillingTarget,
   addonId: string,
   priceId: string
 ): Promise<BillingChangeResult> {
-  const response = await post<BillingChangeResult>('/projects/addAddonSubscription', {
-    project_id: projectId,
-    addon_id: addonId,
-    price_id: priceId,
-  });
-  return response;
+  return change(target, 'addAddonSubscription', { addon_id: addonId, price_id: priceId });
 }
 
-export async function cancelProjectAddonSubscription(
-  projectId: string,
+export async function cancelAddonSubscription(
+  target: BillingTarget,
   addonId: string
 ): Promise<{ message: string }> {
-  const response = await del<{ message: string }>('/projects/cancelAddonSubscription', {
-    params: { project_id: projectId, addon_id: addonId },
+  return del<{ message: string }>(billingRoute(target, 'cancelAddonSubscription'), {
+    params: { ...targetId(target), addon_id: addonId },
   });
-  return response;
 }
 
-export async function addProjectUserAddon(
-  projectId: string,
+const ADDITIONAL_ROUTES: Record<AdditionalItem, string> = {
+  additional_user: 'addUserAddon',
+  additional_bucket: 'addBucketAddon',
+  additional_project: 'addProjectAddon',
+};
+
+export async function setAdditionalAddon(
+  target: BillingTarget,
+  key: AdditionalItem,
   quantity: number
 ): Promise<BillingChangeResult> {
-  const response = await post<BillingChangeResult>('/projects/addUserAddon', {
-    project_id: projectId,
-    quantity,
-  });
-  return response;
+  return change(target, ADDITIONAL_ROUTES[key], { quantity });
 }
 
-export async function addProjectBucketAddon(
-  projectId: string,
-  quantity: number
-): Promise<BillingChangeResult> {
-  const response = await post<BillingChangeResult>('/projects/addBucketAddon', {
-    project_id: projectId,
-    quantity,
-  });
-  return response;
-}
-
-export async function addProjectAITokensAddon(
-  projectId: string,
+export async function setAITokensAddon(
+  target: BillingTarget,
   inputTokens: number,
   outputTokens: number
 ): Promise<BillingChangeResult> {
-  const response = await post<BillingChangeResult>('/projects/addAITokensAddon', {
-    project_id: projectId,
+  return change(target, 'addAITokensAddon', {
     input_tokens: inputTokens,
     output_tokens: outputTokens,
   });
-  return response;
 }
 
-export async function addProjectObjectsAddon(
-  projectId: string,
+export async function setObjectsAddon(
+  target: BillingTarget,
   packs: number
 ): Promise<BillingChangeResult> {
-  const response = await post<BillingChangeResult>('/projects/addObjectsAddon', {
-    project_id: projectId,
-    packs,
-  });
-  return response;
+  return change(target, 'addObjectsAddon', { packs });
 }
 
 export async function listTokenPacks(): Promise<TokenPack[]> {
@@ -294,26 +285,23 @@ export async function listTokenPacks(): Promise<TokenPack[]> {
 }
 
 /** Buy a token pack with the card on file. */
-export async function purchaseProjectTokenPack(
-  projectId: string,
+export async function purchaseTokenPack(
+  target: BillingTarget,
   packageId: string
 ): Promise<BillingChangeResult> {
-  return post<BillingChangeResult>('/projects/purchase-token-pack', {
-    project_id: projectId,
-    package_id: packageId,
-  });
+  return change(target, 'purchase-token-pack', { package_id: packageId });
 }
 
-/** Creates a link and charges nothing. Replaces an unpaid link of the same type. */
+/** Creates a link and charges nothing. Replaces an unpaid link for the same thing. */
 export async function createPaymentLink(
-  projectId: string,
+  target: BillingTarget,
   request: PaymentLinkRequest
 ): Promise<PaymentLink & { url: string; charge: ChargePreview }> {
-  return post('/projects/paymentLink', { project_id: projectId, ...request });
+  return post(billingRoute(target, 'paymentLink'), { ...targetId(target), ...request });
 }
 
-export async function getPaymentLink(projectId: string, id: string): Promise<PaymentLink> {
-  return get('/projects/paymentLink', { params: { project_id: projectId, id } });
+export async function getPaymentLink(target: BillingTarget, id: string): Promise<PaymentLink> {
+  return get(billingRoute(target, 'paymentLink'), { params: { ...targetId(target), id } });
 }
 
 export async function getProjectBillingPortalUrl(
