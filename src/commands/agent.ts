@@ -100,6 +100,19 @@ interface AgentSignupOptions {
   agentId?: string;
   client?: string;
   promptHint?: string;
+  json?: boolean;
+}
+
+interface JsonOption {
+  json?: boolean;
+}
+
+/**
+ * Report a failure as JSON on stdout, so a script can read the error code.
+ */
+function printJsonError(error: unknown): void {
+  const { message, status, code } = error as Error & { status?: number; code?: string };
+  display.json({ error: { message, ...(code && { code }), ...(status && { status }) } });
 }
 
 async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
@@ -161,6 +174,20 @@ async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
       });
     }
 
+    if (options.json) {
+      display.json({
+        auth_type: result.auth_type,
+        agent_key: result.agent_key,
+        project: result.project,
+        bucket: result.bucket,
+        claim_url: result.claim_url,
+        limits: result.limits,
+        auto_delete_after_days: result.auto_delete_after_days,
+        ...(previousEmail && !previousIsAgent && { replaced_login: previousEmail }),
+      });
+      return;
+    }
+
     display.newline();
     display.header('Agent Project');
     display.keyValue('Project', result.project?.name ?? '(unknown)');
@@ -203,6 +230,10 @@ async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
     );
   } catch (error) {
     spinner.fail('Agent signup failed');
+    if (options.json) {
+      printJsonError(error);
+      process.exit(1);
+    }
     const err = error as Error & { status?: number; code?: string };
     if (err.code === 'user_already_exists') {
       display.error(err.message);
@@ -216,7 +247,10 @@ async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
   }
 }
 
-async function agentVerifyCommand(otpArg?: string): Promise<void> {
+async function agentVerifyCommand(
+  otpArg?: string,
+  options: JsonOption = {},
+): Promise<void> {
   const creds = getCredentials();
   if (!creds.agent?.agentKey) {
     display.error(
@@ -257,6 +291,11 @@ async function agentVerifyCommand(otpArg?: string): Promise<void> {
       });
     }
 
+    if (options.json) {
+      display.json({ auth_type: result.auth_type, claim_status: result.claim_status });
+      return;
+    }
+
     display.newline();
     display.info('The bucket is now on standard free-tier limits.');
     display.info(
@@ -264,12 +303,16 @@ async function agentVerifyCommand(otpArg?: string): Promise<void> {
     );
   } catch (error) {
     spinner.fail('Verification failed');
+    if (options.json) {
+      printJsonError(error);
+      process.exit(1);
+    }
     display.error((error as Error).message);
     process.exit(1);
   }
 }
 
-async function agentStatusCommand(): Promise<void> {
+async function agentStatusCommand(options: JsonOption = {}): Promise<void> {
   const creds = getCredentials();
   if (!creds.agent?.agentKey) {
     display.error(
@@ -305,6 +348,12 @@ async function agentStatusCommand(): Promise<void> {
       }
     }
 
+    if (options.json) {
+      const { access_token: _accessToken, ...status } = result;
+      display.json(status);
+      return;
+    }
+
     display.header('Agent Status');
     display.keyValue('Human email', result.human_email);
     display.keyValue('Agent ID', result.agent_id ?? '(none)');
@@ -328,6 +377,10 @@ async function agentStatusCommand(): Promise<void> {
     }
   } catch (error) {
     spinner.fail('Failed to fetch agent status');
+    if (options.json) {
+      printJsonError(error);
+      process.exit(1);
+    }
     display.error((error as Error).message);
     process.exit(1);
   }
@@ -443,16 +496,19 @@ export function createAgentCommands(program: Command): void {
     .option('--agent-id <id>', `Agent platform identifier (default: ${DEFAULT_AGENT_ID})`)
     .option('--client <client>', 'Optional client identifier (e.g. "cursor-1.0.5")')
     .option('--prompt-hint <text>', 'Optional summary of what the human asked for')
+    .option('--json', 'Output as JSON, including the full bucket keys')
     .action(agentSignupCommand);
 
   program
     .command('agent-verify [otp]')
     .description('Submit the 6-digit OTP from the claim email to lift restricted-mode limits.')
+    .option('--json', 'Output as JSON')
     .action(agentVerifyCommand);
 
   program
     .command('agent-status')
     .description('Show the current agent project status, plan, and tier limits.')
+    .option('--json', 'Output as JSON')
     .action(agentStatusCommand);
 
   program

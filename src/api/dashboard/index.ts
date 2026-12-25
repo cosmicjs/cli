@@ -26,6 +26,7 @@ export {
   unpublishObjects,
   listObjectTypes,
   getObjectType,
+  getObjectTypeForEdit,
   createObjectType,
   createObjectWithMetafields,
   updateObjectWithMetafields,

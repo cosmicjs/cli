@@ -23,6 +23,8 @@ function generateSlug(title: string): string {
     .substring(0, 50);
 }
 
+const LIST_STATUSES = ['published', 'draft', 'any'];
+
 /**
  * List objects using SDK
  */
@@ -36,6 +38,11 @@ async function listObjects(options: {
   json?: boolean;
 }): Promise<void> {
   requireBucket();
+  const status = options.status || 'any';
+  if (!LIST_STATUSES.includes(status)) {
+    throw new Error(`Invalid status "${status}". Use ${LIST_STATUSES.join(', ')}.`);
+  }
+  const skip = options.skip ? parseInt(options.skip, 10) : 0;
   const sdk = getSDKClient();
 
   if (!sdk) {
@@ -49,11 +56,14 @@ async function listObjects(options: {
     // Build query for SDK - SDK uses chaining: find(query).status('any').limit(n)
     const query: Record<string, unknown> = {};
     if (options.type) query.type = options.type;
+    // The API's status parameter has no draft filter, so drafts go in the query.
+    if (status === 'draft') query.status = 'draft';
 
     const limit = options.limit ? parseInt(options.limit, 10) : 10;
 
     // Build the query chain
-    let chain = sdk.objects.find(query).status('any').limit(limit);
+    let chain = sdk.objects.find(query).status(status).limit(limit);
+    if (skip) chain = chain.skip(skip);
 
     // Add props if specified
     if (options.props) {
@@ -66,19 +76,27 @@ async function listObjects(options: {
       chain = chain.depth(parseInt(options.depth, 10));
     }
 
-    const result = await chain;
+    // The API answers 404 when nothing matches, and also when the bucket is missing.
+    const result = await Promise.resolve(chain).catch(
+      (error: { status?: number; message?: string }) => {
+        if (error?.status === 404 && error.message?.startsWith('No objects found')) {
+          return { objects: [], total: 0 };
+        }
+        throw error;
+      }
+    );
 
     const objects = result.objects || [];
     const total = result.total || objects.length;
     spinner.succeed(`Found ${total} object(s)`);
 
-    if (objects.length === 0) {
-      display.info('No objects found');
+    if (options.json) {
+      display.json(objects);
       return;
     }
 
-    if (options.json) {
-      display.json(objects);
+    if (objects.length === 0) {
+      display.info('No objects found');
       return;
     }
 
@@ -298,6 +316,64 @@ async function updateObject(
     }
   } catch (error) {
     spinner.fail('Failed to update object');
+    display.error((error as Error).message);
+    process.exit(1);
+  }
+}
+
+/**
+ * Save changes as a draft revision. The published version stays live until
+ * someone publishes the draft.
+ */
+async function saveDraft(
+  objectId: string,
+  options: {
+    title?: string;
+    slug?: string;
+    content?: string;
+    metadata?: string;
+    json?: boolean;
+  }
+): Promise<void> {
+  requireBucket();
+  const sdk = getSDKClient();
+
+  if (!sdk) {
+    display.error('SDK not available. Configure bucket keys first.');
+    process.exit(1);
+  }
+
+  const changes: {
+    title?: string;
+    slug?: string;
+    content?: string;
+    metadata?: Record<string, unknown>;
+  } = {};
+  if (options.title) changes.title = options.title;
+  if (options.slug) changes.slug = options.slug;
+  if (options.content) changes.content = options.content;
+  if (options.metadata) {
+    try {
+      changes.metadata = JSON.parse(options.metadata);
+    } catch {
+      throw new Error('Invalid metadata JSON');
+    }
+  }
+
+  if (Object.keys(changes).length === 0) {
+    throw new Error('No changes provided. Use --title, --slug, --content, or --metadata.');
+  }
+
+  try {
+    spinner.start('Saving draft...');
+    const result = await sdk.objectRevisions.insertOne(objectId, changes);
+    spinner.succeed('Draft saved. The published version is unchanged.');
+
+    if (options.json) {
+      display.json(result.revision);
+    }
+  } catch (error) {
+    spinner.fail('Failed to save draft');
     display.error((error as Error).message);
     process.exit(1);
   }
@@ -545,7 +621,7 @@ export function createObjectsCommands(program: Command): void {
     .alias('ls')
     .description('List objects')
     .option('-t, --type <type>', 'Filter by object type')
-    .option('-s, --status <status>', 'Filter by status (published, draft, any)')
+    .option('-s, --status <status>', 'published, draft (never published), or any (latest version of each)', 'any')
     .option('-l, --limit <number>', 'Limit results', '10')
     .option('--skip <number>', 'Skip results', '0')
     .option('-p, --props <props>', 'Properties to return (comma-separated, e.g. "id,title,slug,metadata")')
@@ -585,6 +661,16 @@ export function createObjectsCommands(program: Command): void {
     .option('--metadata <json>', 'New metadata as JSON')
     .option('--json', 'Output as JSON')
     .action(updateObject);
+
+  objectsCmd
+    .command('save-draft <id>')
+    .description('Save changes as a draft for review, leaving the published version live')
+    .option('--title <title>', 'New title')
+    .option('--slug <slug>', 'New slug')
+    .option('--content <content>', 'New content')
+    .option('--metadata <json>', 'Changed metadata as JSON')
+    .option('--json', 'Output as JSON')
+    .action(saveDraft);
 
   objectsCmd
     .command('delete <ids...>')

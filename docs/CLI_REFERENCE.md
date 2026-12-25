@@ -350,7 +350,7 @@ cosmic objects list --props "id,title,type"  # Select specific fields
 | Option | Description |
 |--------|-------------|
 | `-t, --type <slug>` | Filter by object type |
-| `-s, --status <status>` | Filter by status (`published`, `draft`, `any`) |
+| `-s, --status <status>` | `published`, `draft` (never published), or `any` (default, the latest version of each) |
 | `-l, --limit <n>` | Limit results (default: 10) |
 | `-p, --props <props>` | Properties to return (comma-separated, e.g. `"id,title,slug,metadata"`) |
 | `-d, --depth <n>` | Depth for nested object references |
@@ -412,6 +412,24 @@ cosmic objects update <id> --metadata='{"key":"value"}'
 | `--status <status>` | New status |
 | `--content <content>` | New content |
 | `--metadata <json>` | New metadata (JSON) |
+| `--json` | Output as JSON |
+
+### `cosmic objects save-draft`
+
+Save changes as a draft for review. The published version stays live until someone publishes the draft. Works with a drafts-only project token.
+
+```bash
+cosmic objects save-draft <id> --title "New title"
+cosmic objects save-draft <id> --metadata '{"body":"Proposed copy"}'
+```
+
+**Options:**
+| Option | Description |
+|--------|-------------|
+| `--title <title>` | New title |
+| `--slug <slug>` | New slug |
+| `--content <content>` | New content |
+| `--metadata <json>` | Changed metadata (JSON). Fields you leave out keep their values |
 | `--json` | Output as JSON |
 
 ### `cosmic objects delete`
@@ -482,6 +500,8 @@ Create a new object type.
 cosmic types create
 cosmic types create --title "Blog Posts"
 cosmic types create --title "Posts" --slug posts --emoji "📝"
+cosmic types create --title "Posts" --metafields '[{"key":"body","title":"Body","type":"rich-text"}]'
+cosmic types create --title "Posts" --metafields @fields.json
 cosmic types add                             # Alias
 ```
 
@@ -493,6 +513,7 @@ cosmic types add                             # Alias
 | `--singular <name>` | Singular display name |
 | `--emoji <emoji>` | Emoji icon |
 | `--singleton` | Create as singleton type |
+| `--metafields <json>` | Fields as a JSON array, or `@file.json` (`@-` for stdin). Each needs `key`, `title`, and `type` |
 | `--json` | Output as JSON |
 
 ### `cosmic types update`
@@ -502,6 +523,7 @@ Update an object type.
 ```bash
 cosmic types update <slug> --title "New Title"
 cosmic types update posts --emoji "✍️"
+cosmic types update posts --add-metafields '[{"key":"author","title":"Author","type":"text"}]'
 cosmic types edit posts --singular "Post"    # Alias
 ```
 
@@ -514,6 +536,8 @@ cosmic types edit posts --singular "Post"    # Alias
 | `--emoji <emoji>` | New emoji |
 | `--singleton` | Set as singleton |
 | `--no-singleton` | Unset singleton |
+| `--add-metafields <json>` | Add fields and keep the existing ones |
+| `--metafields <json>` | Replace all fields. Fields you leave out are removed |
 | `--json` | Output as JSON |
 
 ### `cosmic types delete`
