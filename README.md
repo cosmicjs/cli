@@ -129,6 +129,8 @@ cosmic objects list
 
 # When the human pastes the code back to the agent, run:
 cosmic agent-verify 123456
+# This prints a single-use link. The human opens it to set a password and
+# go straight to the project in the dashboard.
 
 # Check the current state and tier limits:
 cosmic agent-status
@@ -145,7 +147,7 @@ Add `--json` to `agent-signup`, `agent-verify`, or `agent-status` for output a s
 `agent-signup` stores three credentials in `~/.cosmic/credentials.json`:
 
 - **`agent_key`** (`agk_...`): durable credential for `agent-verify` / `agent-status`.
-- **`access_token`** (user JWT): drives `cosmic whoami`, `cosmic types create`, and every other Dashboard API command. 14 days unclaimed, 90 days verified. Auto-revoked when the human claims the bucket.
+- **`access_token`** (user JWT): drives `cosmic whoami`, `cosmic types create`, and every other Dashboard API command. 14 days unclaimed, 90 days verified. Auto-revoked when the human claims the bucket, so run `cosmic login` after that.
 - **bucket `read_key` / `write_key`**: scoped to the bucket itself; used by the SDK and survive claim.
 
 Unclaimed agent buckets are auto-deleted after 14 days, so plan to verify within that window. `cosmic whoami` clearly labels an active agent session and shows the project + bucket it points at.
