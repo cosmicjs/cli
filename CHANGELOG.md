@@ -1,5 +1,12 @@
 # @cosmicjs/cli
 
+## 1.16.1
+
+### Patch Changes
+
+- ad6c3a5: Keep your login when running agent commands. `agent-status` and `agent-verify` no longer replace an account token or email login with an agent session, and `agent-use` replaces it only when it belongs to a different account. `whoami` now checks the login with the server and exits 1 if it was rejected.
+- a61972d: `cosmic update` now commits the changes it generates. Before, ordinary edits were prepared but never committed, and the CLI then waited five minutes for a deployment that could not arrive. It also shows errors from the server, such as a token limit, and follows the deployment of the right Vercel project.
+
 ## 1.16.0
 
 ### Minor Changes
