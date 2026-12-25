@@ -2,7 +2,7 @@
  * Wording and classification for billing changes. No network or prompts here.
  */
 
-import type { Addon, ChargePreview } from '../api/dashboard/billing.js';
+import type { Addon, ChargePreview, Plan, TokenPack } from '../api/dashboard/billing.js';
 
 /** Quantity add-ons each have their own endpoint. */
 export type QuantityAddon =
@@ -28,6 +28,56 @@ export function quantityAddon(addon: Pick<Addon, 'name' | 'is_additional'>): Qua
   if (name.includes('bucket')) return 'buckets';
   if (name.includes('team') || name.includes('user')) return 'users';
   return 'unknown';
+}
+
+export interface PlanPrice {
+  id: string;
+  planName: string;
+  interval: string;
+  amount: number;
+  current: boolean;
+}
+
+/** Every paid price a project can move to or is on. */
+export function paidPlanPrices(plans: Plan[]): PlanPrice[] {
+  return plans.flatMap((plan) =>
+    Object.entries(plan.pricing || {})
+      .filter(([, price]) => price.amount > 0)
+      .map(([interval, price]) => ({
+        id: price.id,
+        planName: plan.name,
+        interval,
+        amount: price.amount,
+        current: price.is_subscribed,
+      }))
+  );
+}
+
+/** The price for a plan name such as "team", or undefined. */
+export function findPlanPrice(
+  prices: PlanPrice[],
+  planName: string,
+  interval: 'month' | 'year'
+): PlanPrice | undefined {
+  const wanted = planName.trim().toLowerCase();
+  return prices.find(
+    (price) => price.planName.toLowerCase() === wanted && price.interval === interval
+  );
+}
+
+/** What a token pack costs, in the shape the other charges use. */
+export function tokenPackCharge(pack: TokenPack): ChargePreview {
+  return {
+    mode: 'one_time',
+    currency: pack.price.currency,
+    due_today: pack.price.amount,
+    credit: 0,
+    recurring_amount: 0,
+    interval: null,
+    next_charge_date: null,
+    next_charge_amount: null,
+    trial_days: null,
+  };
 }
 
 /** A whole number, 0 or more. */
@@ -62,6 +112,8 @@ export function describeCharge(preview: ChargePreview): string {
   const money = (amount: number) => formatMoney(amount, preview.currency);
   const today =
     preview.due_today > 0 ? `${money(preview.due_today)} due today` : 'Nothing due today';
+  if (preview.mode === 'one_time') return `${today}, one time.`;
+
   const credit = preview.credit > 0 ? `, ${money(preview.credit)} credit` : '';
   const rate = `${money(preview.recurring_amount)}/${preview.interval === 'year' ? 'yr' : 'mo'}`;
 

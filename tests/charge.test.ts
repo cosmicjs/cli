@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import type { ChargePreview } from '../src/api/dashboard/billing.js';
-import { describeCharge, parseQuantity, quantityAddon } from '../src/utils/charge.js';
+import type { ChargePreview, Plan } from '../src/api/dashboard/billing.js';
+import {
+  describeCharge,
+  findPlanPrice,
+  paidPlanPrices,
+  parseQuantity,
+  quantityAddon,
+  tokenPackCharge,
+} from '../src/utils/charge.js';
 
 const preview = (fields: Partial<ChargePreview>): ChargePreview => ({
   mode: 'new_immediate',
@@ -44,6 +51,51 @@ describe('describeCharge', () => {
     expect(describeCharge(preview({ mode: 'cancel' }))).toBe(
       'This cancels the add-on. Nothing is due today.'
     );
+  });
+});
+
+describe('token packs', () => {
+  it('describes a one-time charge without a renewal', () => {
+    const charge = tokenPackCharge({
+      id: 'prod_1',
+      name: 'Starter',
+      tokens: 1000000,
+      price: { id: 'price_1', amount: 10, currency: 'usd' },
+    });
+    expect(describeCharge(charge)).toBe('$10 due today, one time.');
+  });
+});
+
+describe('plan prices', () => {
+  const plans = [
+    {
+      id: 'prod_free',
+      name: 'Free',
+      is_subscribed: true,
+      pricing: { month: { id: 'price_free', amount: 0, is_subscribed: true } },
+    },
+    {
+      id: 'prod_team',
+      name: 'Team',
+      is_subscribed: false,
+      pricing: {
+        month: { id: 'price_m', amount: 299, is_subscribed: false },
+        year: { id: 'price_y', amount: 2990, is_subscribed: false },
+      },
+    },
+  ] as Plan[];
+
+  it('leaves out Free, so a Free project counts as having no plan', () => {
+    const prices = paidPlanPrices(plans);
+    expect(prices.map(({ id }) => id)).toEqual(['price_m', 'price_y']);
+    expect(prices.some(({ current }) => current)).toBe(false);
+  });
+
+  it('finds a plan by name and interval', () => {
+    const prices = paidPlanPrices(plans);
+    expect(findPlanPrice(prices, 'team', 'month')?.id).toBe('price_m');
+    expect(findPlanPrice(prices, ' TEAM ', 'year')?.id).toBe('price_y');
+    expect(findPlanPrice(prices, 'free', 'month')).toBeUndefined();
   });
 });
 

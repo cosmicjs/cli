@@ -23,16 +23,30 @@ import {
   addProjectAITokensAddon,
   addProjectObjectsAddon,
   previewProjectCharge,
+  listTokenPacks,
+  purchaseProjectTokenPack,
+  createPaymentLink,
+  getPaymentLink,
   getProjectBillingPortalUrl,
   getProjectUsage,
   type Addon,
   type BillingChangeResult,
   type ChargePreview,
   type ChargePreviewRequest,
+  type PaymentLink,
+  type PaymentLinkRequest,
 } from '../api/dashboard/billing.js';
 import { getProject } from '../api/dashboard/core.js';
 import type { Project } from '../types.js';
-import { describeCharge, parseQuantity, quantityAddon } from '../utils/charge.js';
+import {
+  describeCharge,
+  findPlanPrice,
+  paidPlanPrices,
+  parseQuantity,
+  quantityAddon,
+  tokenPackCharge,
+  type PlanPrice,
+} from '../utils/charge.js';
 
 /**
  * Require a project to be selected
@@ -101,7 +115,10 @@ interface Purchase {
   projectId: string;
   /** What is being bought, such as "Team plan (monthly)". */
   label: string;
-  change: ChargePreviewRequest;
+  /** What to price, or the charge itself when it is already known. */
+  change: ChargePreviewRequest | { charge: ChargePreview };
+  /** Offered instead when the card on file can't be charged. */
+  link?: PaymentLinkRequest;
   apply: () => Promise<BillingChangeResult>;
   json?: boolean;
 }
@@ -138,17 +155,101 @@ const needsCard = (error: unknown): boolean =>
   (error as { httpStatus?: number }).httpStatus === 402 ||
   (error as Error).message.includes('not setup');
 
+/** A token that may not charge the card. It can still create a payment link. */
+const cannotCharge = (error: unknown): boolean =>
+  (error as { apiCode?: string }).apiCode === 'token_blocked';
+
+const LINK_POLL_MS = 3000;
+const LINK_WAIT_MS = 15 * 60 * 1000;
+
+const LINK_STATUS_MESSAGES: Record<PaymentLink['status'], string> = {
+  open: 'Not paid yet.',
+  processing: 'Paid. It has not been applied to the project yet, so check again in a minute.',
+  applied: 'Paid and applied to the project.',
+  expired: 'This link expired without being paid. Create a new one.',
+  refunded: 'Paid, but the project could not use it, so the payment was refunded.',
+  canceled: 'Paid, and the plan has since been cancelled.',
+};
+
+function showLinkStatus(link: PaymentLink): void {
+  const message = LINK_STATUS_MESSAGES[link.status] ?? `Status: ${link.status}`;
+  if (link.status === 'applied') display.success(message);
+  else if (link.status === 'open' || link.status === 'processing') display.info(message);
+  else display.warning(message);
+  if (link.url) console.log(`\n  ${chalk.cyan(link.url)}\n`);
+}
+
+/** Wait until a link is applied or can no longer be paid. */
+async function waitForPayment(projectId: string, id: string): Promise<PaymentLink> {
+  const deadline = Date.now() + LINK_WAIT_MS;
+  for (;;) {
+    const link = await getPaymentLink(projectId, id);
+    const settled = link.status !== 'open' && link.status !== 'processing';
+    if (settled || Date.now() > deadline) return link;
+    await new Promise((resolve) => setTimeout(resolve, LINK_POLL_MS));
+  }
+}
+
+/**
+ * Create a link for someone to pay on Stripe's page. Charges nothing. In a
+ * terminal this waits for the payment. Elsewhere it prints how to check.
+ */
+async function sendPaymentLink(
+  { projectId, label, json }: Pick<Purchase, 'projectId' | 'label' | 'json'>,
+  request: PaymentLinkRequest
+): Promise<void> {
+  let link;
+  try {
+    spinner.start('Creating a payment link...');
+    link = await createPaymentLink(projectId, request);
+    spinner.clear();
+  } catch (error) {
+    failPurchase((error as Error).message, { json });
+  }
+
+  const checkCommand = `cosmic billing payment ${link.id}`;
+  if (json) {
+    display.json({
+      status: 'payment_required',
+      id: link.id,
+      payment_url: link.url,
+      expires_at: link.expires_at,
+      charge: link.charge,
+      check_command: `${checkCommand} --json`,
+    });
+    return;
+  }
+
+  console.log(`${chalk.cyan(label)}: ${describeCharge(link.charge)}`);
+  console.log(`\nPay here. Nothing is charged until you do:\n\n  ${chalk.cyan(link.url)}\n`);
+  display.dim(`Check on it any time: ${checkCommand}`);
+
+  if (!process.stdin.isTTY || !process.stdout.isTTY || prompts.isAssumeYes()) return;
+  if (await prompts.offer({ message: 'Open it in your browser?', initial: true })) {
+    await openInBrowser(link.url);
+  }
+  try {
+    spinner.start('Waiting for the payment. Press Ctrl+C to stop waiting; the link keeps working.');
+    const result = await waitForPayment(projectId, link.id);
+    spinner.clear();
+    showLinkStatus(result);
+  } catch (error) {
+    spinner.clear();
+    display.warning(`Could not check the payment: ${(error as Error).message}`);
+  }
+}
+
 /**
  * Show what a change costs, confirm it, and apply it. Stops if the charge
  * can't be worked out, so nothing is bought at an unknown price.
  */
-async function purchase({ projectId, label, change, apply, json }: Purchase): Promise<void> {
+async function purchase({ projectId, label, change, link, apply, json }: Purchase): Promise<void> {
   const billingUrl = projectBillingUrl(projectId);
 
   let charge: ChargePreview | null;
   try {
     spinner.start('Checking the charge...');
-    charge = await previewProjectCharge(projectId, change);
+    charge = 'charge' in change ? change.charge : await previewProjectCharge(projectId, change);
     spinner.clear();
   } catch (error) {
     failPurchase(
@@ -156,6 +257,7 @@ async function purchase({ projectId, label, change, apply, json }: Purchase): Pr
       { json }
     );
   }
+  if (!charge && link) return sendPaymentLink({ projectId, label, json }, link);
   if (!charge) failPurchase(NO_CARD_MESSAGE, { json, code: 'card_required', billingUrl });
 
   const summary = describeCharge(charge);
@@ -181,6 +283,11 @@ async function purchase({ projectId, label, change, apply, json }: Purchase): Pr
     result = await apply();
     spinner.clear();
   } catch (error) {
+    if (link && (needsCard(error) || cannotCharge(error))) {
+      spinner.clear();
+      if (!json) display.info((error as Error).message);
+      return sendPaymentLink({ projectId, label, json }, link);
+    }
     failPurchase((error as Error).message, {
       json,
       ...(needsCard(error) && { code: 'card_required', billingUrl }),
@@ -316,6 +423,159 @@ async function subscribePlan(options: {
     apply: () => addProjectPlanSubscription(projectId, chosen),
     json,
   });
+}
+
+interface LinkOptions {
+  link?: boolean;
+  json?: boolean;
+}
+
+/**
+ * Whether to create a link without trying the card: when asked to, or when a
+ * script or agent hasn't approved a charge with --yes.
+ */
+const wantsLink = ({ link, json }: LinkOptions): boolean =>
+  Boolean(link) || (!prompts.isAssumeYes() && (Boolean(json) || !process.stdin.isTTY));
+
+const planLabel = ({ planName, interval }: PlanPrice): string => `${planName} plan (${interval}ly)`;
+
+/**
+ * Upgrade the project's plan, with the card on file or a payment link
+ */
+async function upgradePlan(
+  planName: string | undefined,
+  options: LinkOptions & { yearly?: boolean; priceId?: string }
+): Promise<void> {
+  requireAuth();
+  const projectId = requireProject();
+  const { json, priceId } = options;
+
+  let prices: PlanPrice[];
+  try {
+    spinner.start('Loading plans...');
+    prices = paidPlanPrices(await listProjectPlans(projectId));
+    spinner.clear();
+  } catch (error) {
+    failPurchase(`Failed to load plans: ${(error as Error).message}`, { json });
+  }
+  if (prices.length === 0) failPurchase('No plans available', { json });
+
+  let selected: PlanPrice | undefined;
+  if (priceId) {
+    selected = prices.find(({ id }) => id === priceId);
+  } else if (planName) {
+    selected = findPlanPrice(prices, planName, options.yearly ? 'year' : 'month');
+  } else {
+    if (json || !process.stdin.isTTY) {
+      const names = [...new Set(prices.map((price) => price.planName))].join(', ');
+      failPurchase(`Name a plan, such as \`cosmic upgrade ${prices[0].planName.toLowerCase()}\`. Plans: ${names}.`, { json });
+    }
+    const chosen = await prompts.select({
+      message: 'Select a plan:',
+      choices: prices.map((price) => ({
+        name: price.id,
+        message: `${price.planName} - ${formatPrice(price.amount, price.interval)}${price.current ? ' (current)' : ''}`,
+      })),
+    });
+    selected = prices.find(({ id }) => id === chosen);
+  }
+  if (!selected) {
+    failPurchase(`No plan matches "${priceId || planName}". \`cosmic billing plans list\` shows them.`, { json });
+  }
+  if (selected.current) failPurchase('The project is already on this plan.', { json });
+
+  const { id } = selected;
+  const label = planLabel(selected);
+  const link = { type: 'plan' as const, price_id: id };
+  // A link can only start a plan. Changing one uses the card it is billed to.
+  const hasPlan = prices.some(({ current }) => current);
+  if (options.link || (!hasPlan && wantsLink(options))) {
+    return sendPaymentLink({ projectId, label, json }, link);
+  }
+
+  await purchase({
+    projectId,
+    label,
+    change: link,
+    link: hasPlan ? undefined : link,
+    apply: () => addProjectPlanSubscription(projectId, id),
+    json,
+  });
+}
+
+/**
+ * Buy a pack of AI tokens, with the card on file or a payment link
+ */
+async function buyTokens(options: LinkOptions & { pack?: string }): Promise<void> {
+  requireAuth();
+  const projectId = requireProject();
+  const { json } = options;
+
+  let packs;
+  try {
+    spinner.start('Loading token packs...');
+    packs = await listTokenPacks();
+    spinner.clear();
+  } catch (error) {
+    failPurchase(`Failed to load token packs: ${(error as Error).message}`, { json });
+  }
+  if (packs.length === 0) failPurchase('No token packs available', { json });
+
+  let wanted = options.pack;
+  if (!wanted) {
+    if (json || !process.stdin.isTTY) {
+      const names = packs.map(({ id, name }) => `${name} (${id})`).join(', ');
+      failPurchase(`Pass --pack with a name or ID. Packs: ${names}.`, { json });
+    }
+    wanted = await prompts.select({
+      message: 'Select a token pack:',
+      choices: packs.map(({ id, name, tokens, price }) => ({
+        name: id,
+        message: `${name} - ${tokens.toLocaleString('en-US')} tokens, $${price.amount.toLocaleString('en-US')}`,
+      })),
+    });
+  }
+  const pack = packs.find(
+    ({ id, name }) => id === wanted || name.toLowerCase() === wanted.trim().toLowerCase()
+  );
+  if (!pack) {
+    failPurchase(`No token pack matches "${wanted}". Run \`cosmic billing buy-tokens\` to see them.`, { json });
+  }
+
+  const label = `${pack.name} (${pack.tokens.toLocaleString('en-US')} AI tokens)`;
+  const link: PaymentLinkRequest = { type: 'token_pack', package_id: pack.id };
+  if (wantsLink(options)) return sendPaymentLink({ projectId, label, json }, link);
+
+  await purchase({
+    projectId,
+    label,
+    change: { charge: tokenPackCharge(pack) },
+    link,
+    apply: () => purchaseProjectTokenPack(projectId, pack.id),
+    json,
+  });
+}
+
+/**
+ * Show whether a payment link has been paid and applied
+ */
+async function checkPayment(
+  id: string,
+  options: { wait?: boolean; json?: boolean }
+): Promise<void> {
+  requireAuth();
+  const projectId = requireProject();
+  try {
+    spinner.start(options.wait ? 'Waiting for the payment...' : 'Checking the payment...');
+    const link = options.wait
+      ? await waitForPayment(projectId, id)
+      : await getPaymentLink(projectId, id);
+    spinner.clear();
+    if (options.json) display.json(link);
+    else showLinkStatus(link);
+  } catch (error) {
+    failPurchase((error as Error).message, { json: options.json });
+  }
 }
 
 /**
@@ -842,6 +1102,15 @@ async function openBillingPage(): Promise<void> {
  * Create billing commands
  */
 export function createBillingCommands(program: Command): void {
+  program
+    .command('upgrade [plan]')
+    .description('Upgrade the project plan with the card on file or a payment link')
+    .option('--yearly', 'Pay yearly instead of monthly')
+    .option('--price-id <priceId>', 'Stripe price ID, instead of a plan name')
+    .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--json', 'Output as JSON')
+    .action(upgradePlan);
+
   const billingCmd = program
     .command('billing')
     .description('Manage billing, plans, and addons');
@@ -864,6 +1133,21 @@ export function createBillingCommands(program: Command): void {
     .command('portal')
     .description('Open Stripe billing portal in browser')
     .action(openPortal);
+
+  billingCmd
+    .command('buy-tokens')
+    .description('Buy AI tokens with the card on file or a payment link')
+    .option('--pack <pack>', 'Token pack name or ID')
+    .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--json', 'Output as JSON')
+    .action(buyTokens);
+
+  billingCmd
+    .command('payment <id>')
+    .description('Check whether a payment link has been paid')
+    .option('--wait', 'Wait up to 15 minutes for the payment')
+    .option('--json', 'Output as JSON')
+    .action(checkPayment);
 
   // Plans
   const plansCmd = billingCmd
