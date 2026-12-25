@@ -104,10 +104,13 @@ export function showAITokenUpgradePrompt(
     console.log(chalk.dim(`  Current model: "${context.model}"`));
   }
 
+  // The API adds this when the limit belongs to a workspace.
+  const target = message.includes('--workspace') ? ' --workspace' : '';
+
   console.log();
   console.log(chalk.yellow('  Upgrade options:'));
-  console.log(chalk.dim('  1. Add more AI tokens:          ') + chalk.cyan('cosmic billing addons subscribe'));
-  console.log(chalk.dim('  2. Upgrade your plan:            ') + chalk.cyan('cosmic billing plans upgrade'));
+  console.log(chalk.dim('  1. Add more AI tokens:          ') + chalk.cyan(`cosmic billing buy-tokens${target}`));
+  console.log(chalk.dim('  2. Upgrade your plan:            ') + chalk.cyan(`cosmic upgrade${target}`));
   console.log(chalk.dim('  3. Use a lighter model:          ') + chalk.cyan('cosmic config set defaultModel <model>'));
   console.log(chalk.dim('  4. View current usage:           ') + chalk.cyan('cosmic billing usage'));
   console.log(chalk.dim('  5. Open billing in browser:      ') + chalk.cyan(BILLING_URL));

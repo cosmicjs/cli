@@ -10,6 +10,7 @@ import { getWorkersUrl } from '../../config/store.js';
 import { isProjectTokenMode } from '../../auth/projectToken.js';
 import { CLI_VERSION } from '../../version.js';
 import type { AIModel, AITextRequest, AITextResponse, Media } from '../../types.js';
+import { apiErrorMessage } from '../../utils/apiError.js';
 
 function requireSDK(bucketSlug: string) {
   const sdk = getSDKClient(bucketSlug);
@@ -269,7 +270,7 @@ export async function streamingChat(options: StreamingChatOptions): Promise<{ te
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      const errMessage = (errorData as { message?: string }).message || `HTTP error: ${response.status}`;
+      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
       const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
       err.status = response.status;
       if ((errorData as { error?: string }).error) {
@@ -479,7 +480,7 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      const errMessage = (errorData as { message?: string }).message || `HTTP error: ${response.status}`;
+      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
       const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
       err.status = response.status;
       if ((errorData as { error?: string }).error) {
