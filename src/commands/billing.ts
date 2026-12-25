@@ -522,17 +522,13 @@ async function upgradePlan(
   const { id } = selected;
   const label = planLabel(selected);
   const link = { type: 'plan' as const, price_id: id };
-  // A link can only start a plan. Changing one uses the card it is billed to.
-  const hasPlan = prices.some(({ current }) => current);
-  if (options.link || (!hasPlan && wantsLink(options))) {
-    return sendPaymentLink({ target, label, json }, link);
-  }
+  if (wantsLink(options)) return sendPaymentLink({ target, label, json }, link);
 
   await purchase({
     target,
     label,
     change: link,
-    link: hasPlan ? undefined : link,
+    link,
     apply: () => addPlanSubscription(target, id),
     json,
   });
