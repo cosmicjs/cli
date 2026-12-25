@@ -216,19 +216,18 @@ export {
 
 // Billing
 export {
-  listProjectPlans,
-  addProjectPlanSubscription,
+  listPlans,
+  addPlanSubscription,
   cancelProjectPlanSubscription,
-  listProjectAddons,
-  addProjectAddonSubscription,
-  cancelProjectAddonSubscription,
-  addProjectUserAddon,
-  addProjectBucketAddon,
-  addProjectAITokensAddon,
-  addProjectObjectsAddon,
-  previewProjectCharge,
+  listAddons,
+  addAddonSubscription,
+  cancelAddonSubscription,
+  setAdditionalAddon,
+  setAITokensAddon,
+  setObjectsAddon,
+  previewCharge,
   listTokenPacks,
-  purchaseProjectTokenPack,
+  purchaseTokenPack,
   createPaymentLink,
   getPaymentLink,
   getProjectBillingPortalUrl,
@@ -243,6 +242,8 @@ export {
   type TokenPack,
   type ChargePreview,
   type ChargePreviewRequest,
+  type AdditionalItem,
+  type BillingTarget,
 } from './billing.js';
 
 // AI

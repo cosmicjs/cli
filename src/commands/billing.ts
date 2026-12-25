@@ -7,37 +7,38 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import open from 'open';
 import { requireAuth } from '../config/context.js';
-import { getCurrentProjectId } from '../config/store.js';
+import { getCurrentProjectId, getCurrentWorkspaceId } from '../config/store.js';
 import * as display from '../utils/display.js';
 import * as spinner from '../utils/spinner.js';
 import * as prompts from '../utils/prompts.js';
 import {
-  listProjectPlans,
-  addProjectPlanSubscription,
+  listPlans as fetchPlans,
+  addPlanSubscription,
   cancelProjectPlanSubscription,
-  listProjectAddons,
-  addProjectAddonSubscription,
-  cancelProjectAddonSubscription,
-  addProjectUserAddon,
-  addProjectBucketAddon,
-  addProjectAITokensAddon,
-  addProjectObjectsAddon,
-  previewProjectCharge,
+  listAddons as fetchAddons,
+  addAddonSubscription,
+  cancelAddonSubscription,
+  setAdditionalAddon,
+  setAITokensAddon,
+  setObjectsAddon,
+  previewCharge,
   listTokenPacks,
-  purchaseProjectTokenPack,
+  purchaseTokenPack,
   createPaymentLink,
   getPaymentLink,
   getProjectBillingPortalUrl,
   getProjectUsage,
   type Addon,
+  type AdditionalItem,
   type BillingChangeResult,
+  type BillingTarget,
   type ChargePreview,
   type ChargePreviewRequest,
   type PaymentLink,
   type PaymentLinkRequest,
 } from '../api/dashboard/billing.js';
-import { getProject } from '../api/dashboard/core.js';
-import type { Project } from '../types.js';
+import { getProject, getWorkspace } from '../api/dashboard/core.js';
+import type { Project, Workspace } from '../types.js';
 import {
   describeCharge,
   findPlanPrice,
@@ -60,6 +61,26 @@ function requireProject(): string {
   }
   return projectId;
 }
+
+interface TargetOptions {
+  workspace?: boolean;
+}
+
+/**
+ * What a command bills: the current project, or the workspace with --workspace
+ */
+function requireTarget({ workspace }: TargetOptions): BillingTarget {
+  if (!workspace) return { type: 'project', id: requireProject() };
+  const id = getCurrentWorkspaceId();
+  if (!id) throw new Error('No workspace selected. Run `cosmic use <workspace>` to set one.');
+  return { type: 'workspace', id };
+}
+
+/** The project or workspace, for the add-on quantities it has now. */
+type Billed = Project | Workspace;
+
+const getBilled = ({ type, id }: BillingTarget): Promise<Billed> =>
+  type === 'workspace' ? getWorkspace(id) : getProject(id);
 
 /**
  * Format a price with commas: 1069.2 -> "$1,069.20/yr"
@@ -112,7 +133,7 @@ async function showBillingLink(context: 'manage' | 'setup'): Promise<void> {
 // ============================================================================
 
 interface Purchase {
-  projectId: string;
+  target: BillingTarget;
   /** What is being bought, such as "Team plan (monthly)". */
   label: string;
   /** What to price, or the charge itself when it is already known. */
@@ -123,8 +144,8 @@ interface Purchase {
   json?: boolean;
 }
 
-const projectBillingUrl = (projectId: string): string =>
-  `https://app.cosmicjs.com/projects/${projectId}/billing/overview`;
+const billingPage = ({ type, id }: BillingTarget): string =>
+  type === 'project' ? `https://app.cosmicjs.com/projects/${id}/billing/overview` : BILLING_URL;
 
 /**
  * Report a failed purchase and exit. `billingUrl` is where to fix it.
@@ -148,8 +169,6 @@ function failPurchase(
   process.exit(1);
 }
 
-const NO_CARD_MESSAGE = 'There is no card on file for this project.';
-
 /** A 402, or no billing account at all: only a card fixes these. */
 const needsCard = (error: unknown): boolean =>
   (error as { httpStatus?: number }).httpStatus === 402 ||
@@ -162,17 +181,17 @@ const cannotCharge = (error: unknown): boolean =>
 const LINK_POLL_MS = 3000;
 const LINK_WAIT_MS = 15 * 60 * 1000;
 
-const LINK_STATUS_MESSAGES: Record<PaymentLink['status'], string> = {
+const linkStatusMessages = (type: BillingTarget['type']): Record<PaymentLink['status'], string> => ({
   open: 'Not paid yet.',
-  processing: 'Paid. It has not been applied to the project yet, so check again in a minute.',
-  applied: 'Paid and applied to the project.',
+  processing: `Paid. It has not been applied to the ${type} yet, so check again in a minute.`,
+  applied: `Paid and applied to the ${type}.`,
   expired: 'This link expired without being paid. Create a new one.',
-  refunded: 'Paid, but the project could not use it, so the payment was refunded.',
-  canceled: 'Paid, and the plan has since been cancelled.',
-};
+  refunded: `Paid, but the ${type} could not use it, so the payment was refunded.`,
+  canceled: 'Paid, and what it bought has since been cancelled.',
+});
 
-function showLinkStatus(link: PaymentLink): void {
-  const message = LINK_STATUS_MESSAGES[link.status] ?? `Status: ${link.status}`;
+function showLinkStatus({ type }: BillingTarget, link: PaymentLink): void {
+  const message = linkStatusMessages(type)[link.status] ?? `Status: ${link.status}`;
   if (link.status === 'applied') display.success(message);
   else if (link.status === 'open' || link.status === 'processing') display.info(message);
   else display.warning(message);
@@ -180,10 +199,10 @@ function showLinkStatus(link: PaymentLink): void {
 }
 
 /** Wait until a link is applied or can no longer be paid. */
-async function waitForPayment(projectId: string, id: string): Promise<PaymentLink> {
+async function waitForPayment(target: BillingTarget, id: string): Promise<PaymentLink> {
   const deadline = Date.now() + LINK_WAIT_MS;
   for (;;) {
-    const link = await getPaymentLink(projectId, id);
+    const link = await getPaymentLink(target, id);
     const settled = link.status !== 'open' && link.status !== 'processing';
     if (settled || Date.now() > deadline) return link;
     await new Promise((resolve) => setTimeout(resolve, LINK_POLL_MS));
@@ -195,19 +214,19 @@ async function waitForPayment(projectId: string, id: string): Promise<PaymentLin
  * terminal this waits for the payment. Elsewhere it prints how to check.
  */
 async function sendPaymentLink(
-  { projectId, label, json }: Pick<Purchase, 'projectId' | 'label' | 'json'>,
+  { target, label, json }: Pick<Purchase, 'target' | 'label' | 'json'>,
   request: PaymentLinkRequest
 ): Promise<void> {
   let link;
   try {
     spinner.start('Creating a payment link...');
-    link = await createPaymentLink(projectId, request);
+    link = await createPaymentLink(target, request);
     spinner.clear();
   } catch (error) {
     failPurchase((error as Error).message, { json });
   }
 
-  const checkCommand = `cosmic billing payment ${link.id}`;
+  const checkCommand = `cosmic billing payment ${link.id}${target.type === 'workspace' ? ' --workspace' : ''}`;
   if (json) {
     display.json({
       status: 'payment_required',
@@ -230,9 +249,9 @@ async function sendPaymentLink(
   }
   try {
     spinner.start('Waiting for the payment. Press Ctrl+C to stop waiting; the link keeps working.');
-    const result = await waitForPayment(projectId, link.id);
+    const result = await waitForPayment(target, link.id);
     spinner.clear();
-    showLinkStatus(result);
+    showLinkStatus(target, result);
   } catch (error) {
     spinner.clear();
     display.warning(`Could not check the payment: ${(error as Error).message}`);
@@ -243,13 +262,13 @@ async function sendPaymentLink(
  * Show what a change costs, confirm it, and apply it. Stops if the charge
  * can't be worked out, so nothing is bought at an unknown price.
  */
-async function purchase({ projectId, label, change, link, apply, json }: Purchase): Promise<void> {
-  const billingUrl = projectBillingUrl(projectId);
+async function purchase({ target, label, change, link, apply, json }: Purchase): Promise<void> {
+  const billingUrl = billingPage(target);
 
   let charge: ChargePreview | null;
   try {
     spinner.start('Checking the charge...');
-    charge = 'charge' in change ? change.charge : await previewProjectCharge(projectId, change);
+    charge = 'charge' in change ? change.charge : await previewCharge(target, change);
     spinner.clear();
   } catch (error) {
     failPurchase(
@@ -257,8 +276,14 @@ async function purchase({ projectId, label, change, link, apply, json }: Purchas
       { json }
     );
   }
-  if (!charge && link) return sendPaymentLink({ projectId, label, json }, link);
-  if (!charge) failPurchase(NO_CARD_MESSAGE, { json, code: 'card_required', billingUrl });
+  if (!charge && link) return sendPaymentLink({ target, label, json }, link);
+  if (!charge) {
+    failPurchase(`There is no card on file for this ${target.type}.`, {
+      json,
+      code: 'card_required',
+      billingUrl,
+    });
+  }
 
   const summary = describeCharge(charge);
   if (json) {
@@ -286,7 +311,7 @@ async function purchase({ projectId, label, change, link, apply, json }: Purchas
     if (link && (needsCard(error) || cannotCharge(error))) {
       spinner.clear();
       if (!json) display.info((error as Error).message);
-      return sendPaymentLink({ projectId, label, json }, link);
+      return sendPaymentLink({ target, label, json }, link);
     }
     failPurchase((error as Error).message, {
       json,
@@ -321,16 +346,20 @@ async function purchase({ projectId, label, change, link, apply, json }: Purchas
 // Plans
 // ============================================================================
 
+/** The price a workspace is on. Project plans say which one is current. */
+const workspacePriceId = async ({ type, id }: BillingTarget): Promise<string | undefined> =>
+  type === 'workspace' ? (await getWorkspace(id)).billing_info?.price_id : undefined;
+
 /**
  * List available plans
  */
-async function listPlans(options: { json?: boolean }): Promise<void> {
+async function listPlans(options: TargetOptions & { json?: boolean }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
 
   try {
     spinner.start('Loading plans...');
-    const plans = await listProjectPlans(projectId);
+    const [plans, currentPriceId] = await Promise.all([fetchPlans(target), workspacePriceId(target)]);
     spinner.succeed(`Found ${plans.length} plan(s)`);
 
     if (plans.length === 0) {
@@ -356,7 +385,8 @@ async function listPlans(options: { json?: boolean }): Promise<void> {
         chalk.dim(plan.id),
         monthly ? formatPrice(monthly.amount, 'mo') : '-',
         yearly ? formatPrice(yearly.amount, 'yr') : '-',
-        plan.is_subscribed ? chalk.green('Yes') : chalk.dim('No'),
+        plan.is_subscribed || [monthly?.id, yearly?.id].includes(currentPriceId ?? '')
+          ? chalk.green('Yes') : chalk.dim('No'),
       ]);
     }
 
@@ -379,13 +409,13 @@ async function subscribePlan(options: {
   json?: boolean;
 }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget({});
   const { json } = options;
 
   let prices: { id: string; label: string; message: string }[];
   try {
     spinner.start('Loading plans...');
-    const plans = await listProjectPlans(projectId);
+    const plans = await fetchPlans(target);
     spinner.clear();
     prices = plans.flatMap((plan) =>
       Object.entries(plan.pricing || {}).map(([interval, price]) => ({
@@ -417,15 +447,15 @@ async function subscribePlan(options: {
 
   const chosen = selected.id;
   await purchase({
-    projectId,
+    target,
     label: selected.label,
     change: { type: 'plan', price_id: chosen },
-    apply: () => addProjectPlanSubscription(projectId, chosen),
+    apply: () => addPlanSubscription(target, chosen),
     json,
   });
 }
 
-interface LinkOptions {
+interface LinkOptions extends TargetOptions {
   link?: boolean;
   json?: boolean;
 }
@@ -440,20 +470,21 @@ const wantsLink = ({ link, json }: LinkOptions): boolean =>
 const planLabel = ({ planName, interval }: PlanPrice): string => `${planName} plan (${interval}ly)`;
 
 /**
- * Upgrade the project's plan, with the card on file or a payment link
+ * Upgrade the project's or workspace's plan, with the card on file or a payment link
  */
 async function upgradePlan(
   planName: string | undefined,
   options: LinkOptions & { yearly?: boolean; priceId?: string }
 ): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
   const { json, priceId } = options;
 
   let prices: PlanPrice[];
   try {
     spinner.start('Loading plans...');
-    prices = paidPlanPrices(await listProjectPlans(projectId));
+    const [plans, currentPriceId] = await Promise.all([fetchPlans(target), workspacePriceId(target)]);
+    prices = paidPlanPrices(plans, currentPriceId);
     spinner.clear();
   } catch (error) {
     failPurchase(`Failed to load plans: ${(error as Error).message}`, { json });
@@ -468,7 +499,11 @@ async function upgradePlan(
   } else {
     if (json || !process.stdin.isTTY) {
       const names = [...new Set(prices.map((price) => price.planName))].join(', ');
-      failPurchase(`Name a plan, such as \`cosmic upgrade ${prices[0].planName.toLowerCase()}\`. Plans: ${names}.`, { json });
+      const example = prices[0].planName.toLowerCase().replace(/ workspace$/, '');
+      failPurchase(
+        `Name a plan, such as \`cosmic upgrade ${example}${options.workspace ? ' --workspace' : ''}\`. Plans: ${names}.`,
+        { json }
+      );
     }
     const chosen = await prompts.select({
       message: 'Select a plan:',
@@ -482,7 +517,7 @@ async function upgradePlan(
   if (!selected) {
     failPurchase(`No plan matches "${priceId || planName}". \`cosmic billing plans list\` shows them.`, { json });
   }
-  if (selected.current) failPurchase('The project is already on this plan.', { json });
+  if (selected.current) failPurchase(`The ${target.type} is already on this plan.`, { json });
 
   const { id } = selected;
   const label = planLabel(selected);
@@ -490,15 +525,15 @@ async function upgradePlan(
   // A link can only start a plan. Changing one uses the card it is billed to.
   const hasPlan = prices.some(({ current }) => current);
   if (options.link || (!hasPlan && wantsLink(options))) {
-    return sendPaymentLink({ projectId, label, json }, link);
+    return sendPaymentLink({ target, label, json }, link);
   }
 
   await purchase({
-    projectId,
+    target,
     label,
     change: link,
     link: hasPlan ? undefined : link,
-    apply: () => addProjectPlanSubscription(projectId, id),
+    apply: () => addPlanSubscription(target, id),
     json,
   });
 }
@@ -508,7 +543,7 @@ async function upgradePlan(
  */
 async function buyTokens(options: LinkOptions & { pack?: string }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
   const { json } = options;
 
   let packs;
@@ -544,14 +579,14 @@ async function buyTokens(options: LinkOptions & { pack?: string }): Promise<void
 
   const label = `${pack.name} (${pack.tokens.toLocaleString('en-US')} AI tokens)`;
   const link: PaymentLinkRequest = { type: 'token_pack', package_id: pack.id };
-  if (wantsLink(options)) return sendPaymentLink({ projectId, label, json }, link);
+  if (wantsLink(options)) return sendPaymentLink({ target, label, json }, link);
 
   await purchase({
-    projectId,
+    target,
     label,
     change: { charge: tokenPackCharge(pack) },
     link,
-    apply: () => purchaseProjectTokenPack(projectId, pack.id),
+    apply: () => purchaseTokenPack(target, pack.id),
     json,
   });
 }
@@ -561,18 +596,18 @@ async function buyTokens(options: LinkOptions & { pack?: string }): Promise<void
  */
 async function checkPayment(
   id: string,
-  options: { wait?: boolean; json?: boolean }
+  options: TargetOptions & { wait?: boolean; json?: boolean }
 ): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
   try {
     spinner.start(options.wait ? 'Waiting for the payment...' : 'Checking the payment...');
     const link = options.wait
-      ? await waitForPayment(projectId, id)
-      : await getPaymentLink(projectId, id);
+      ? await waitForPayment(target, id)
+      : await getPaymentLink(target, id);
     spinner.clear();
     if (options.json) display.json(link);
-    else showLinkStatus(link);
+    else showLinkStatus(target, link);
   } catch (error) {
     failPurchase((error as Error).message, { json: options.json });
   }
@@ -614,16 +649,13 @@ async function cancelPlan(options: { force?: boolean }): Promise<void> {
 /**
  * List available addons
  */
-async function listAddons(options: { json?: boolean }): Promise<void> {
+async function listAddons(options: TargetOptions & { json?: boolean }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
 
   try {
     spinner.start('Loading addons...');
-    const [addons, project] = await Promise.all([
-      listProjectAddons(projectId),
-      getProject(projectId),
-    ]);
+    const [addons, billed] = await Promise.all([fetchAddons(target), getBilled(target)]);
     spinner.succeed(`Found ${addons.length} addon(s)`);
 
     if (addons.length === 0) {
@@ -650,7 +682,7 @@ async function listAddons(options: { json?: boolean }): Promise<void> {
       // Determine subscription status with actual quantities
       let subscribed: string;
       if (addon.is_additional) {
-        const qty = currentQuantity(addon, project);
+        const qty = currentQuantity(addon, billed);
         subscribed = qty > 0 ? chalk.green(`${qty}`) : chalk.dim('0');
       } else {
         subscribed = addon.is_subscribed ? chalk.green('Yes') : chalk.dim('No');
@@ -677,80 +709,110 @@ async function listAddons(options: { json?: boolean }): Promise<void> {
 }
 
 /**
- * How many of a quantity addon the project has now
+ * How many of a quantity addon the project or workspace has now
  */
-function currentQuantity(addon: Addon, project: Project): number {
+function currentQuantity(addon: Addon, billed: Billed): number {
   switch (quantityAddon(addon)) {
     case 'users':
-      return project.additional_users || 0;
+      return billed.additional_users || 0;
     case 'buckets':
-      return project.additional_buckets || 0;
+      return billed.additional_buckets || 0;
+    case 'projects':
+      return ('additional_projects' in billed && billed.additional_projects) || 0;
     case 'objects':
-      return project.additional_objects?.packs || 0;
+      return billed.additional_objects?.packs || 0;
     case 'ai_input':
-      return project.additional_ai_tokens?.input_tokens || 0;
+      return billed.additional_ai_tokens?.input_tokens || 0;
     case 'ai_output':
-      return project.additional_ai_tokens?.output_tokens || 0;
+      return billed.additional_ai_tokens?.output_tokens || 0;
     default:
       return 0;
   }
 }
 
 /**
+ * A purchase that sets a quantity. A link can start an addon, but not change
+ * or cancel one the project or workspace already has.
+ */
+const setsQuantity = (
+  fields: Omit<Purchase, 'change' | 'link'>,
+  change: ChargePreviewRequest,
+  canStart: boolean
+): Purchase => ({ ...fields, change, link: canStart ? change : undefined });
+
+const ADDITIONAL_KEYS: Partial<Record<string, AdditionalItem>> = {
+  users: 'additional_user',
+  buckets: 'additional_bucket',
+  projects: 'additional_project',
+};
+
+/**
  * The purchase that sets a quantity addon to `quantity`
  */
 function quantityPurchase(
-  projectId: string,
+  target: BillingTarget,
   addon: Addon,
-  project: Project,
+  billed: Billed,
   quantity: number
 ): Purchase | null {
   const kind = quantityAddon(addon);
   const label = `${addon.name}: ${quantity}`;
-  switch (kind) {
-    case 'users':
-      return {
-        projectId,
-        label,
-        change: { type: 'additional', key: 'additional_user', quantity },
-        apply: () => addProjectUserAddon(projectId, quantity),
-      };
-    case 'buckets':
-      return {
-        projectId,
-        label,
-        change: { type: 'additional', key: 'additional_bucket', quantity },
-        apply: () => addProjectBucketAddon(projectId, quantity),
-      };
-    case 'objects':
-      return {
-        projectId,
-        label,
-        change: { type: 'objects', packs: quantity },
-        apply: () => addProjectObjectsAddon(projectId, quantity),
-      };
-    case 'ai_input':
-    case 'ai_output': {
-      // The API replaces both token amounts, so the other one is sent as it is.
-      const current = project.additional_ai_tokens;
-      return aiTokensPurchase(
-        projectId,
-        kind === 'ai_input' ? quantity : current?.input_tokens || 0,
-        kind === 'ai_output' ? quantity : current?.output_tokens || 0
-      );
-    }
-    default:
-      return null;
+  const canStart = quantity > 0 && currentQuantity(addon, billed) === 0;
+
+  if (kind === 'ai_input' || kind === 'ai_output') {
+    // The API replaces both token amounts, so the other one is sent as it is.
+    const current = billed.additional_ai_tokens;
+    return aiTokensPurchase(
+      target,
+      billed,
+      kind === 'ai_input' ? quantity : current?.input_tokens || 0,
+      kind === 'ai_output' ? quantity : current?.output_tokens || 0
+    );
   }
+  if (kind === 'objects') {
+    return setsQuantity(
+      { target, label, apply: () => setObjectsAddon(target, quantity) },
+      { type: 'objects', packs: quantity },
+      canStart
+    );
+  }
+  const key = ADDITIONAL_KEYS[kind ?? ''];
+  if (!key) return null;
+  return setsQuantity(
+    { target, label, apply: () => setAdditionalAddon(target, key, quantity) },
+    { type: 'additional', key, quantity },
+    canStart
+  );
 }
 
-function aiTokensPurchase(projectId: string, input: number, output: number): Purchase {
-  return {
-    projectId,
-    label: `AI tokens: ${input}M input, ${output}M output`,
-    change: { type: 'ai_tokens', input_tokens: input, output_tokens: output },
-    apply: () => addProjectAITokensAddon(projectId, input, output),
-  };
+function aiTokensPurchase(
+  target: BillingTarget,
+  billed: Billed,
+  input: number,
+  output: number
+): Purchase {
+  const current = billed.additional_ai_tokens;
+  return setsQuantity(
+    {
+      target,
+      label: `AI tokens: ${input}M input, ${output}M output`,
+      apply: () => setAITokensAddon(target, input, output),
+    },
+    { type: 'ai_tokens', input_tokens: input, output_tokens: output },
+    input + output > 0 && !current?.input_tokens && !current?.output_tokens
+  );
+}
+
+/** Buy an addon, or create a payment link for it with --link. */
+async function buyAddon(order: Purchase, { link, json }: LinkOptions): Promise<void> {
+  if (!link) return purchase({ ...order, json });
+  if (!order.link) {
+    failPurchase(
+      `A payment link can only start an addon. To change or cancel one the ${order.target.type} has, run this without --link.`,
+      { json }
+    );
+  }
+  return sendPaymentLink({ target: order.target, label: order.label, json }, order.link);
 }
 
 const AI_TOKENS_CHOICE = 'ai_tokens';
@@ -760,9 +822,9 @@ const AI_TOKENS_CHOICE = 'ai_tokens';
  * to the addon and price when a quantity or confirmation is still needed.
  */
 async function pickAddon(
-  projectId: string,
+  target: BillingTarget,
   addons: Addon[],
-  project: Project
+  billed: Billed
 ): Promise<{ purchase: Purchase } | { addon: Addon; priceId?: string }> {
   const choices: { name: string; message: string }[] = [];
   const picks = new Map<string, { addon: Addon; priceId?: string }>();
@@ -774,7 +836,7 @@ async function pickAddon(
       if (kind === 'ai_input' || kind === 'ai_output') {
         if (choices.some(({ name }) => name === AI_TOKENS_CHOICE)) continue;
         const { input_tokens: input = 0, output_tokens: output = 0 } =
-          project.additional_ai_tokens || {};
+          billed.additional_ai_tokens || {};
         choices.push({
           name: AI_TOKENS_CHOICE,
           message: `Additional AI tokens${input || output ? ` (current: ${input}M input, ${output}M output)` : ''}`,
@@ -782,7 +844,7 @@ async function pickAddon(
         continue;
       }
       const monthly = addon.pricing?.month;
-      const current = currentQuantity(addon, project);
+      const current = currentQuantity(addon, billed);
       choices.push({
         name: addon.id,
         message: `${addon.name}${monthly ? ` - ${formatPrice(monthly.amount, 'mo')} ea` : ''}${current ? ` (current: ${current})` : ''}`,
@@ -804,7 +866,7 @@ async function pickAddon(
   const selected = await prompts.select({ message: 'Select an addon:', choices });
 
   if (selected === AI_TOKENS_CHOICE) {
-    const current = project.additional_ai_tokens;
+    const current = billed.additional_ai_tokens;
     const values = await prompts.form<{ input_tokens: string; output_tokens: string }>({
       message: 'Set AI token quantities (in millions, 0 to cancel):',
       choices: [
@@ -814,7 +876,8 @@ async function pickAddon(
     });
     return {
       purchase: aiTokensPurchase(
-        projectId,
+        target,
+        billed,
         parseQuantity(values.input_tokens),
         parseQuantity(values.output_tokens)
       ),
@@ -826,14 +889,11 @@ async function pickAddon(
 /**
  * Subscribe to an addon
  */
-async function subscribeAddon(options: {
-  addonId?: string;
-  priceId?: string;
-  quantity?: string;
-  json?: boolean;
-}): Promise<void> {
+async function subscribeAddon(
+  options: LinkOptions & { addonId?: string; priceId?: string; quantity?: string }
+): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
   const { json } = options;
   let quantityOption: number | undefined;
   try {
@@ -843,13 +903,10 @@ async function subscribeAddon(options: {
   }
 
   let addons: Addon[];
-  let project: Project;
+  let billed: Billed;
   try {
     spinner.start('Loading addons...');
-    [addons, project] = await Promise.all([
-      listProjectAddons(projectId),
-      getProject(projectId),
-    ]);
+    [addons, billed] = await Promise.all([fetchAddons(target), getBilled(target)]);
     spinner.clear();
   } catch (error) {
     failPurchase(`Failed to load addons: ${(error as Error).message}`, { json });
@@ -866,10 +923,9 @@ async function subscribeAddon(options: {
   } else if (json) {
     failPurchase('Pass --addon-id with --json. `cosmic billing addons list --json` shows them.', { json });
   } else {
-    const picked = await pickAddon(projectId, addons, project);
+    const picked = await pickAddon(target, addons, billed);
     if ('purchase' in picked) {
-      await purchase(picked.purchase);
-      return;
+      return buyAddon(picked.purchase, options);
     }
     addon = picked.addon;
     priceId = picked.priceId;
@@ -877,24 +933,23 @@ async function subscribeAddon(options: {
 
   if (addon.is_additional) {
     if (json && quantityOption === undefined) {
-      failPurchase(`Pass --quantity to set ${addon.name}. It has ${currentQuantity(addon, project)} now.`, { json });
+      failPurchase(`Pass --quantity to set ${addon.name}. It has ${currentQuantity(addon, billed)} now.`, { json });
     }
     const quantity =
       quantityOption ??
       (await prompts.number({
         message: 'Quantity (0 to cancel):',
-        initial: currentQuantity(addon, project) || 1,
+        initial: currentQuantity(addon, billed) || 1,
         min: 0,
       }));
-    const change = quantityPurchase(projectId, addon, project, quantity);
+    const change = quantityPurchase(target, addon, billed, quantity);
     if (!change) {
       failPurchase(`${addon.name} can't be changed from the CLI yet.`, {
         json,
-        billingUrl: projectBillingUrl(projectId),
+        billingUrl: billingPage(target),
       });
     }
-    await purchase({ ...change, json });
-    return;
+    return buyAddon(change, options);
   }
 
   if (quantityOption !== undefined) {
@@ -914,13 +969,18 @@ async function subscribeAddon(options: {
   }
 
   const [interval, { id: chosen }] = price;
-  await purchase({
-    projectId,
-    label: `${addon.name} (${interval}ly)`,
-    change: { type: 'addon', addon_id: addon.id, price_id: chosen },
-    apply: () => addProjectAddonSubscription(projectId, addon.id, chosen),
-    json,
-  });
+  const change = { type: 'addon' as const, addon_id: addon.id, price_id: chosen };
+  await buyAddon(
+    {
+      target,
+      label: `${addon.name} (${interval}ly)`,
+      change,
+      // Changing between monthly and yearly uses the card it is billed to.
+      link: addon.is_subscribed ? undefined : change,
+      apply: () => addAddonSubscription(target, addon.id, chosen),
+    },
+    options
+  );
 }
 
 /**
@@ -928,10 +988,10 @@ async function subscribeAddon(options: {
  */
 async function cancelAddon(
   addonId: string,
-  options: { force?: boolean }
+  options: TargetOptions & { force?: boolean }
 ): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
 
   if (!options.force) {
     const confirmed = await prompts.confirm({
@@ -946,7 +1006,7 @@ async function cancelAddon(
 
   try {
     spinner.start('Cancelling addon...');
-    const result = await cancelProjectAddonSubscription(projectId, addonId);
+    const result = await cancelAddonSubscription(target, addonId);
     spinner.succeed(result.message || 'Successfully cancelled addon');
   } catch (error) {
     spinner.fail('Failed to cancel addon');
@@ -1104,10 +1164,11 @@ async function openBillingPage(): Promise<void> {
 export function createBillingCommands(program: Command): void {
   program
     .command('upgrade [plan]')
-    .description('Upgrade the project plan with the card on file or a payment link')
+    .description('Upgrade the project or workspace plan with the card on file or a payment link')
     .option('--yearly', 'Pay yearly instead of monthly')
     .option('--price-id <priceId>', 'Stripe price ID, instead of a plan name')
     .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(upgradePlan);
 
@@ -1139,6 +1200,7 @@ export function createBillingCommands(program: Command): void {
     .description('Buy AI tokens with the card on file or a payment link')
     .option('--pack <pack>', 'Token pack name or ID')
     .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(buyTokens);
 
@@ -1146,6 +1208,7 @@ export function createBillingCommands(program: Command): void {
     .command('payment <id>')
     .description('Check whether a payment link has been paid')
     .option('--wait', 'Wait up to 15 minutes for the payment')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(checkPayment);
 
@@ -1158,6 +1221,7 @@ export function createBillingCommands(program: Command): void {
     .command('list')
     .alias('ls')
     .description('List available plans')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(listPlans);
 
@@ -1184,6 +1248,7 @@ export function createBillingCommands(program: Command): void {
     .command('list')
     .alias('ls')
     .description('List available addons')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(listAddons);
 
@@ -1194,6 +1259,8 @@ export function createBillingCommands(program: Command): void {
     .option('--addon-id <addonId>', 'Stripe addon/product ID')
     .option('--price-id <priceId>', 'Stripe price ID')
     .option('-q, --quantity <number>', 'Total quantity for per-unit addons (0 to cancel)')
+    .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(subscribeAddon);
 
@@ -1201,6 +1268,7 @@ export function createBillingCommands(program: Command): void {
     .command('cancel <addonId>')
     .alias('rm')
     .description('Cancel an addon subscription')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('-f, --force', 'Skip confirmation')
     .action(cancelAddon);
 }

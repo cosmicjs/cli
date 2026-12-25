@@ -736,7 +736,7 @@ cosmic media folders delete <slug> --force   # Skip confirmation
 
 ## Billing
 
-Manage project billing, plans, addons, and usage. Requires a project to be selected (use `cosmic cd` to navigate to a project).
+Manage project billing, plans, addons, and usage. Commands use the current project (set it with `cosmic cd`). Where a command takes `--workspace`, it bills the current workspace instead (set it with `cosmic use`).
 
 ### `cosmic billing usage`
 
@@ -762,7 +762,7 @@ cosmic billing portal
 
 ### `cosmic upgrade`
 
-Upgrade the project's plan. In a terminal, it shows the charge and asks before charging the card on file. With no usable card, or with `--link`, it creates a Stripe payment link, waits for the payment, and confirms.
+Upgrade the project's or workspace's plan. In a terminal, it shows the charge and asks before charging the card on file. With no usable card, or with `--link`, it creates a Stripe payment link, waits for the payment, and confirms.
 
 ```bash
 cosmic upgrade                               # Pick a plan
@@ -770,6 +770,7 @@ cosmic upgrade team
 cosmic upgrade team --yearly
 cosmic upgrade team --link                   # Pay on Stripe's page instead
 cosmic upgrade team --json                   # Return a payment link, charge nothing
+cosmic upgrade small --workspace             # Upgrade the current workspace
 ```
 
 **Options:**
@@ -778,13 +779,14 @@ cosmic upgrade team --json                   # Return a payment link, charge not
 | `--yearly` | Pay yearly instead of monthly |
 | `--price-id <priceId>` | Stripe price ID, instead of a plan name |
 | `--link` | Create a payment link instead of charging the card on file |
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
-A payment link can only start a plan. A project that already has one changes it with the card it is billed to.
+A payment link can only start a plan. To change the plan you have, use the card it is billed to.
 
 ### `cosmic billing buy-tokens`
 
-Buy a pack of AI tokens for the project. Works like `cosmic upgrade`.
+Buy a pack of AI tokens for the project or workspace. Works like `cosmic upgrade`.
 
 ```bash
 cosmic billing buy-tokens                    # Pick a pack
@@ -797,6 +799,7 @@ cosmic billing buy-tokens --pack "10M Token Pack" --link
 |--------|-------------|
 | `--pack <pack>` | Token pack name or ID |
 | `--link` | Create a payment link instead of charging the card on file |
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 ### `cosmic billing payment`
@@ -806,16 +809,17 @@ Check whether a payment link has been paid.
 ```bash
 cosmic billing payment <id>
 cosmic billing payment <id> --wait --json    # Wait up to 15 minutes
+cosmic billing payment <id> --workspace      # A link for the current workspace
 ```
 
 | Status | Meaning |
 |--------|---------|
 | `open` | Not paid yet |
-| `processing` | Paid, not applied to the project yet |
-| `applied` | Paid, and the project has the plan or tokens |
-| `expired` | Not paid within 24 hours, or replaced by a newer link |
-| `refunded` | Paid, but the project had another plan by then, so the payment was refunded |
-| `canceled` | Paid, and the plan has since been cancelled |
+| `processing` | Paid, not applied yet |
+| `applied` | Paid, and the project or workspace has what was bought |
+| `expired` | Not paid in time, or replaced by a newer link |
+| `refunded` | Paid, but it could not be used, for example because the plan was bought another way first, so the payment was refunded |
+| `canceled` | Paid, and what it bought has since been cancelled |
 
 ### Plans
 
@@ -832,6 +836,7 @@ cosmic billing plans list --json
 **Options:**
 | Option | Description |
 |--------|-------------|
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 #### `cosmic billing plans subscribe`
@@ -880,17 +885,20 @@ cosmic billing addons list --json
 **Options:**
 | Option | Description |
 |--------|-------------|
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 #### `cosmic billing addons subscribe`
 
-Subscribe to an addon. Shows an interactive picker with current subscription status if no IDs are provided. Quantity-based addons (additional users, buckets, AI tokens) prompt for quantity and default to the current value. AI input and output tokens are managed together in a single form. All purchases require confirmation before proceeding.
+Subscribe to an addon. Shows an interactive picker with current subscription status if no IDs are provided. Quantity-based addons (additional users, buckets, AI tokens) prompt for quantity and default to the current value. AI input and output tokens are managed together in a single form. All purchases require confirmation before proceeding. With no usable card, or with `--link`, it creates a Stripe payment link. A link can only start an addon, not change the quantity of one you have.
 
 ```bash
 cosmic billing addons subscribe
 cosmic billing addons add                    # Alias
 cosmic billing addons subscribe --addon-id prod_123 --price-id price_456
 cosmic billing addons subscribe --addon-id prod_123 -q 5   # Set the total for a per-unit addon
+cosmic billing addons subscribe --addon-id prod_123 -q 5 --link
+cosmic billing addons subscribe --workspace  # Addons for the current workspace
 ```
 
 **Options:**
@@ -899,6 +907,8 @@ cosmic billing addons subscribe --addon-id prod_123 -q 5   # Set the total for a
 | `--addon-id <addonId>` | Stripe addon/product ID |
 | `--price-id <priceId>` | Stripe price ID |
 | `-q, --quantity <number>` | Quantity for per-unit addons (prompted if not provided) |
+| `--link` | Create a payment link instead of charging the card on file |
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 #### `cosmic billing addons cancel`
@@ -914,11 +924,12 @@ cosmic billing addons cancel <addonId> --force
 **Options:**
 | Option | Description |
 |--------|-------------|
+| `--workspace` | Use the current workspace instead of the project |
 | `-f, --force` | Skip confirmation |
 
 ### Paying from scripts and agents
 
-**With a payment link.** `cosmic upgrade` and `cosmic billing buy-tokens` create a link and charge nothing unless you pass `--yes`. Send `payment_url` to the account owner, then run `check_command`. Anyone with the link can pay it, without a Cosmic login. It works for 24 hours, and creating another link of the same type replaces it.
+**With a payment link.** `cosmic upgrade` and `cosmic billing buy-tokens` create a link and charge nothing unless you pass `--yes`. `cosmic billing addons subscribe` does with `--link`. Send `payment_url` to the account owner, then run `check_command`. Anyone with the link can pay it, without a Cosmic login. It works for up to 24 hours, and creating another link for the same thing replaces it.
 
 ```json
 {
@@ -931,7 +942,7 @@ cosmic billing addons cancel <addonId> --force
 }
 ```
 
-With `--yes` they charge the card on file. If there is no usable card, or the token's billing permission is set to ask, they return a link instead.
+With `--yes` and no `--link`, all three charge the card on file. If there is no usable card, or the token's billing permission is set to ask, they return a link instead.
 
 **With the card on file.** `plans subscribe` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
 
@@ -940,7 +951,7 @@ With `--yes` they charge the card on file. If there is no usable card, or the to
 | Bought | 0 | `status: "applied"`, `message`, `charge` |
 | The bank needs the cardholder to confirm | 0 | `status: "payment_required"`, `message`, `payment_url`, `charge` |
 | `--yes` is missing | 1 | `error.code: "confirmation_required"`, `charge` |
-| No card on file, or it was declined | 1 | `error.code: "card_required"`, `billing_url` |
+| No card on file, or it was declined, and a link can't be used | 1 | `error.code: "card_required"`, `billing_url` |
 
 With `payment_required`, nothing has changed yet. Send `payment_url` to the cardholder rather than running the command again, which would replace that payment with a new one.
 

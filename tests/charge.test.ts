@@ -97,6 +97,15 @@ describe('plan prices', () => {
     expect(findPlanPrice(prices, ' TEAM ', 'year')?.id).toBe('price_y');
     expect(findPlanPrice(prices, 'free', 'month')).toBeUndefined();
   });
+
+  it('finds a workspace plan by its short name and marks the current price', () => {
+    const [team] = plans.slice(1);
+    const pricing = { month: { ...team.pricing.month }, year: { ...team.pricing.year } };
+    const prices = paidPlanPrices([{ ...team, name: 'Small Workspace', pricing }], 'price_y');
+    expect(findPlanPrice(prices, 'small', 'month')?.id).toBe('price_m');
+    expect(findPlanPrice(prices, 'Small Workspace', 'year')?.current).toBe(true);
+    expect(findPlanPrice(prices, 'small', 'month')?.current).toBe(false);
+  });
 });
 
 describe('quantityAddon', () => {
@@ -104,6 +113,7 @@ describe('quantityAddon', () => {
     ['Additional Team Members', 'users'],
     ['Additional Users', 'users'],
     ['Additional Buckets', 'buckets'],
+    ['Additional Projects', 'projects'],
     ['Additional Objects', 'objects'],
     ['Additional AI Input Tokens', 'ai_input'],
     ['Additional AI Output Tokens', 'ai_output'],
