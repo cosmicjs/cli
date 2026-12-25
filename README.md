@@ -145,10 +145,12 @@ Add `--json` to `agent-signup`, `agent-verify`, or `agent-status` for output a s
 `agent-signup` stores three credentials in `~/.cosmic/credentials.json`:
 
 - **`agent_key`** (`agk_...`): durable credential for `agent-verify` / `agent-status`.
-- **`access_token`** (user JWT): drives `cosmic whoami`, `cosmic types create`, and every other Dashboard API command. 14 days unclaimed, 90 days verified. Auto-revoked when the human claims the bucket.
+- **`access_token`** (user JWT): drives `cosmic whoami`, `cosmic types create`, and every other Dashboard API command. 14 days unclaimed, 90 days verified. Auto-revoked when the human claims the bucket or sets a password. After that, run `cosmic login` for account commands; the bucket keys still work.
 - **bucket `read_key` / `write_key`**: scoped to the bucket itself; used by the SDK and survive claim.
 
 Unclaimed agent buckets are auto-deleted after 14 days, so plan to verify within that window. `cosmic whoami` clearly labels an active agent session and shows the project + bucket it points at.
+
+`agent-status` and `agent-verify` keep an account token or email login that is already saved. `agent-use` keeps it if it belongs to the same account and changes only the active bucket. Otherwise it switches to the agent session and says which login it replaced.
 
 ### Personal Access Token
 

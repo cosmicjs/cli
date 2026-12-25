@@ -16,6 +16,7 @@ import {
   getCurrentUser,
   getAuthType,
   validateAuth,
+  checkLogin,
 } from '../auth/manager.js';
 import { isAuthenticated, getCredentials, getCurrentBucketSlug } from '../config/store.js';
 import { saveProjectToken } from '../auth/projectToken.js';
@@ -287,8 +288,9 @@ async function whoami(): Promise<void> {
     displayAgentInfo();
     display.keyValue('Context', formatContext());
     display.newline();
-    display.dim(
+    await reportLogin(
       `Dashboard API + bucket keys both authorized. Run ${chalk.cyan('cosmic agent-status')} to check claim state and limits.`,
+      `This agent session no longer works for account commands. Bucket keys still work. Run ${chalk.cyan('cosmic login')} to log in.`,
     );
     return;
   }
@@ -308,6 +310,10 @@ async function whoami(): Promise<void> {
       display.newline();
       displayAgentInfo();
     }
+    await reportLogin(
+      undefined,
+      `This token was rejected. It may be revoked or expired. Create one at ${chalk.cyan('https://app.cosmicjs.com/account/api-tokens')}.`,
+    );
     return;
   }
 
@@ -372,6 +378,29 @@ async function whoami(): Promise<void> {
     display.newline();
     displayAgentInfo();
   }
+
+  await reportLogin(
+    undefined,
+    `Session expired. Run ${chalk.cyan('cosmic login')} to log in again.`,
+  );
+}
+
+/**
+ * Check the saved login with the server, and exit 1 if it was refused.
+ */
+async function reportLogin(whenValid: string | undefined, whenRejected: string): Promise<void> {
+  const result = await checkLogin();
+  if (result === 'valid') {
+    if (whenValid) display.dim(whenValid);
+    return;
+  }
+  display.newline();
+  if (result === 'unknown') {
+    display.dim('Could not reach Cosmic to check this login.');
+    return;
+  }
+  display.error(whenRejected);
+  process.exit(1);
 }
 
 /**
