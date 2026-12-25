@@ -237,6 +237,22 @@ export async function getObjectType(
   return response.object_type;
 }
 
+/**
+ * Get an object type to change and send back. The content API can serve a
+ * cached copy, so with a login this reads from the dashboard API instead.
+ */
+export async function getObjectTypeForEdit(
+  bucketSlug: string,
+  typeSlug: string
+): Promise<ObjectType> {
+  if (isProjectTokenMode()) return getObjectType(bucketSlug, typeSlug);
+  const response = await get<{ object_type: ObjectType }>('/objectTypes/get', {
+    bucketSlug,
+    params: { type_slug: typeSlug },
+  });
+  return response.object_type;
+}
+
 export interface CreateObjectTypeData {
   title: string;
   slug?: string;

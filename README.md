@@ -140,6 +140,8 @@ cosmic agent-keys
 cosmic agent-use
 ```
 
+Add `--json` to `agent-signup`, `agent-verify`, or `agent-status` for output a script can read. Signup's JSON includes the full bucket keys, and a failure prints `{"error": {"message", "code", "status"}}` and exits 1.
+
 `agent-signup` stores three credentials in `~/.cosmic/credentials.json`:
 
 - **`agent_key`** (`agk_...`): durable credential for `agent-verify` / `agent-status`.
@@ -267,12 +269,14 @@ cosmic pwd                          # Show current location
 ```bash
 cosmic objects list                          # List objects
 cosmic objects list --type=posts             # Filter by type
-cosmic objects list --status=draft           # Filter by status
+cosmic objects list --status=draft           # Only objects that were never published
+cosmic objects list --limit 50 --skip 50     # Second page
 cosmic objects list --props "id,title,metadata"  # Select specific fields
 cosmic objects get <id>                      # Get object details
 cosmic objects get <id> --depth 2            # With nested references
 cosmic objects create --type=posts           # Create object (interactive)
 cosmic objects update <id> --title="New"     # Update object
+cosmic objects save-draft <id> --title="New" # Propose a change, published version stays live
 cosmic objects delete <id>                   # Delete object
 cosmic objects batch --file ops.json         # Batch add/edit/delete (up to 25)
 cosmic objects batch --data '[...]'          # Batch with inline JSON
@@ -286,6 +290,8 @@ cosmic objects types                         # List object types
 cosmic types list                           # List object types
 cosmic types get <slug>                     # Get type details & metafields
 cosmic types create --title "Posts"         # Create object type (interactive)
+cosmic types create --title "Posts" --metafields @fields.json  # Create with fields
+cosmic types update <slug> --add-metafields '[{"key":"author","title":"Author","type":"text"}]'  # Add fields
 cosmic types update <slug> --emoji "📝"     # Update object type
 cosmic types delete <slug>                  # Delete type (and all its objects)
 cosmic types duplicate <slug>              # Duplicate a type

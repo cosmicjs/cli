@@ -10,6 +10,7 @@ import * as display from '../utils/display.js';
 import * as spinner from '../utils/spinner.js';
 import * as prompts from '../utils/prompts.js';
 import * as api from '../api/dashboard.js';
+import { appendMetafields, parseMetafields } from '../utils/metafields.js';
 
 /**
  * Generate a slug from a title
@@ -122,9 +123,13 @@ async function createType(options: {
   singular?: string;
   emoji?: string;
   singleton?: boolean;
+  metafields?: string;
   json?: boolean;
 }): Promise<void> {
   const bucketSlug = requireBucket();
+  const metafields = options.metafields ? parseMetafields(options.metafields) : undefined;
+  // A scripted call gives everything as flags, so don't stop for optional ones.
+  const scripted = Boolean(options.title && (metafields || options.json));
 
   const title =
     options.title ||
@@ -137,16 +142,18 @@ async function createType(options: {
 
   const singular =
     options.singular ||
-    (await prompts.text({
-      message: 'Singular name (optional):',
-    })) ||
+    (!scripted &&
+      (await prompts.text({
+        message: 'Singular name (optional):',
+      }))) ||
     undefined;
 
   const emoji =
     options.emoji ||
-    (await prompts.text({
-      message: 'Emoji (optional):',
-    })) ||
+    (!scripted &&
+      (await prompts.text({
+        message: 'Emoji (optional):',
+      }))) ||
     undefined;
 
   try {
@@ -157,6 +164,7 @@ async function createType(options: {
       singular,
       emoji,
       singleton: options.singleton || false,
+      ...(metafields && { metafields }),
     });
     spinner.succeed(`Created object type: ${chalk.cyan(type.title)}`);
 
@@ -164,6 +172,7 @@ async function createType(options: {
       display.json(type);
     } else {
       display.keyValue('Slug', type.slug);
+      if (metafields) display.keyValue('Fields', String(metafields.length));
     }
   } catch (error) {
     spinner.fail('Failed to create object type');
@@ -183,10 +192,18 @@ async function updateType(
     singular?: string;
     emoji?: string;
     singleton?: boolean;
+    metafields?: string;
+    addMetafields?: string;
     json?: boolean;
   }
 ): Promise<void> {
   const bucketSlug = requireBucket();
+  if (options.metafields && options.addMetafields) {
+    throw new Error('Use --metafields or --add-metafields, not both.');
+  }
+  const added = options.addMetafields
+    ? parseMetafields(options.addMetafields, '--add-metafields')
+    : undefined;
 
   const data: Record<string, unknown> = {};
   if (options.title) data.title = options.title;
@@ -194,14 +211,21 @@ async function updateType(
   if (options.singular) data.singular = options.singular;
   if (options.emoji) data.emoji = options.emoji;
   if (options.singleton !== undefined) data.singleton = options.singleton;
+  if (options.metafields) data.metafields = parseMetafields(options.metafields);
 
-  if (Object.keys(data).length === 0) {
-    display.error('No update fields provided. Use --title, --slug, --singular, --emoji, or --singleton.');
+  if (Object.keys(data).length === 0 && !added) {
+    display.error(
+      'No update fields provided. Use --title, --slug, --singular, --emoji, --singleton, --metafields, or --add-metafields.'
+    );
     process.exit(1);
   }
 
   try {
     spinner.start('Updating object type...');
+    if (added) {
+      const current = await api.getObjectTypeForEdit(bucketSlug, typeSlug);
+      data.metafields = appendMetafields(current.metafields || [], added);
+    }
     const type = await api.updateObjectType(bucketSlug, typeSlug, data);
     spinner.succeed(`Updated object type: ${chalk.cyan(type.title)}`);
 
@@ -302,6 +326,7 @@ export function createTypesCommands(program: Command): void {
     .option('--singular <singular>', 'Singular name')
     .option('--emoji <emoji>', 'Emoji icon')
     .option('--singleton', 'Create as singleton type')
+    .option('--metafields <json>', 'Fields as a JSON array, or @file.json (@- for stdin)')
     .option('--json', 'Output as JSON')
     .action(createType);
 
@@ -315,6 +340,11 @@ export function createTypesCommands(program: Command): void {
     .option('--emoji <emoji>', 'New emoji')
     .option('--singleton', 'Set as singleton')
     .option('--no-singleton', 'Unset singleton')
+    .option(
+      '--metafields <json>',
+      'Replace all fields: JSON array, or @file.json. Fields you leave out are removed'
+    )
+    .option('--add-metafields <json>', 'Add fields and keep the existing ones: JSON array, or @file.json')
     .option('--json', 'Output as JSON')
     .action(updateType);
 
