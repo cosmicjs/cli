@@ -760,6 +760,63 @@ Open the Stripe billing portal in your browser to manage payment methods, view i
 cosmic billing portal
 ```
 
+### `cosmic upgrade`
+
+Upgrade the project's plan. In a terminal, it shows the charge and asks before charging the card on file. With no usable card, or with `--link`, it creates a Stripe payment link, waits for the payment, and confirms.
+
+```bash
+cosmic upgrade                               # Pick a plan
+cosmic upgrade team
+cosmic upgrade team --yearly
+cosmic upgrade team --link                   # Pay on Stripe's page instead
+cosmic upgrade team --json                   # Return a payment link, charge nothing
+```
+
+**Options:**
+| Option | Description |
+|--------|-------------|
+| `--yearly` | Pay yearly instead of monthly |
+| `--price-id <priceId>` | Stripe price ID, instead of a plan name |
+| `--link` | Create a payment link instead of charging the card on file |
+| `--json` | Output as JSON |
+
+A payment link can only start a plan. A project that already has one changes it with the card it is billed to.
+
+### `cosmic billing buy-tokens`
+
+Buy a pack of AI tokens for the project. Works like `cosmic upgrade`.
+
+```bash
+cosmic billing buy-tokens                    # Pick a pack
+cosmic billing buy-tokens --pack "10M Token Pack"
+cosmic billing buy-tokens --pack "10M Token Pack" --link
+```
+
+**Options:**
+| Option | Description |
+|--------|-------------|
+| `--pack <pack>` | Token pack name or ID |
+| `--link` | Create a payment link instead of charging the card on file |
+| `--json` | Output as JSON |
+
+### `cosmic billing payment`
+
+Check whether a payment link has been paid.
+
+```bash
+cosmic billing payment <id>
+cosmic billing payment <id> --wait --json    # Wait up to 15 minutes
+```
+
+| Status | Meaning |
+|--------|---------|
+| `open` | Not paid yet |
+| `processing` | Paid, not applied to the project yet |
+| `applied` | Paid, and the project has the plan or tokens |
+| `expired` | Not paid within 24 hours, or replaced by a newer link |
+| `refunded` | Paid, but the project had another plan by then, so the payment was refunded |
+| `canceled` | Paid, and the plan has since been cancelled |
+
 ### Plans
 
 #### `cosmic billing plans list`
@@ -861,7 +918,22 @@ cosmic billing addons cancel <addonId> --force
 
 ### Paying from scripts and agents
 
-`plans subscribe` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
+**With a payment link.** `cosmic upgrade` and `cosmic billing buy-tokens` create a link and charge nothing unless you pass `--yes`. Send `payment_url` to the account owner, then run `check_command`. Anyone with the link can pay it, without a Cosmic login. It works for 24 hours, and creating another link of the same type replaces it.
+
+```json
+{
+  "status": "payment_required",
+  "id": "cs_...",
+  "payment_url": "https://checkout.stripe.com/...",
+  "expires_at": "2026-12-26T18:00:00.000Z",
+  "charge": { "due_today": 299, "recurring_amount": 299, "interval": "month" },
+  "check_command": "cosmic billing payment cs_... --json"
+}
+```
+
+With `--yes` they charge the card on file. If there is no usable card, or the token's billing permission is set to ask, they return a link instead.
+
+**With the card on file.** `plans subscribe` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
 
 | Result | Exit code | JSON |
 |--------|-----------|------|

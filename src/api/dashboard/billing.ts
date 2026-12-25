@@ -131,6 +131,35 @@ export interface ChargePreview {
   trial_days: number | null;
 }
 
+export interface TokenPack {
+  id: string;
+  name: string;
+  tokens: number;
+  price: { id: string; amount: number; currency: string };
+}
+
+export type PaymentLinkRequest =
+  | { type: 'plan'; price_id: string }
+  | { type: 'token_pack'; package_id: string };
+
+export type PaymentLinkStatus =
+  | 'open'
+  | 'processing'
+  | 'applied'
+  | 'expired'
+  | 'refunded'
+  | 'canceled';
+
+/** A Stripe page where someone can pay for one plan or token pack. */
+export interface PaymentLink {
+  id: string;
+  type: PaymentLinkRequest['type'];
+  /** Null once the link is paid or expired. */
+  url: string | null;
+  expires_at: string;
+  status: PaymentLinkStatus;
+}
+
 // ============================================================================
 // Project Billing API Functions
 // ============================================================================
@@ -257,6 +286,34 @@ export async function addProjectObjectsAddon(
     packs,
   });
   return response;
+}
+
+export async function listTokenPacks(): Promise<TokenPack[]> {
+  const response = await get<{ token_packs: TokenPack[] }>('/projects/token-packs');
+  return response.token_packs || [];
+}
+
+/** Buy a token pack with the card on file. */
+export async function purchaseProjectTokenPack(
+  projectId: string,
+  packageId: string
+): Promise<BillingChangeResult> {
+  return post<BillingChangeResult>('/projects/purchase-token-pack', {
+    project_id: projectId,
+    package_id: packageId,
+  });
+}
+
+/** Creates a link and charges nothing. Replaces an unpaid link of the same type. */
+export async function createPaymentLink(
+  projectId: string,
+  request: PaymentLinkRequest
+): Promise<PaymentLink & { url: string; charge: ChargePreview }> {
+  return post('/projects/paymentLink', { project_id: projectId, ...request });
+}
+
+export async function getPaymentLink(projectId: string, id: string): Promise<PaymentLink> {
+  return get('/projects/paymentLink', { params: { project_id: projectId, id } });
 }
 
 export async function getProjectBillingPortalUrl(

@@ -324,6 +324,9 @@ cosmic media folders delete <slug>            # Delete folder
 cosmic billing usage                          # Show project usage statistics
 cosmic billing open                           # Open billing page in browser
 cosmic billing portal                         # Open Stripe billing portal in browser
+cosmic upgrade                                # Upgrade the plan with the card on file or a payment link
+cosmic billing buy-tokens                     # Buy AI tokens with the card on file or a payment link
+cosmic billing payment <id>                   # Check whether a payment link has been paid
 cosmic billing plans list                     # List available plans with pricing
 cosmic billing plans subscribe                # Subscribe to a plan (shows the charge, then confirms)
 cosmic billing plans cancel                   # Cancel plan subscription
