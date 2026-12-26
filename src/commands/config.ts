@@ -594,6 +594,9 @@ export function createConfigCommands(program: Command): void {
   projectsCmd
     .command('create')
     .description('Create a new project')
+    .option('--title <title>', 'Project title')
+    .option('--description <description>', 'Project description')
+    .option('--prompt <prompt>', 'Content model description, saved on the project')
     .option('--json', 'Output as JSON')
     .action(createProject);
 

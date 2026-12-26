@@ -19,14 +19,52 @@ import { captureAuthWithDoneButton, formatCookiesForApi, formatLocalStorageForAp
 const DEFAULT_MODELS = {
   content: 'claude-opus-5-6',
   repository: 'claude-opus-5-6',
-  computer_use: 'claude-haiku-4-5-20251001',
+  computer_use: 'claude-haiku-5-5',
+  team: 'claude-opus-5-6',
 } as const;
+
+const TEAM_CAPABILITIES = [
+  'cms_read',
+  'cms_write',
+  'workflow_execute',
+  'agent_delegate',
+  'api_request',
+  'notify_send',
+  'web_browse',
+  'computer_use',
+  'agent_manage',
+  'code_read',
+  'code_write',
+  'insights_read',
+] as const;
+
+type AgentType = keyof typeof DEFAULT_MODELS;
 
 /**
  * Get the default model for an agent type
  */
-function getDefaultModelForAgentType(agentType: 'content' | 'repository' | 'computer_use'): string {
+function getDefaultModelForAgentType(agentType: AgentType): string {
   return DEFAULT_MODELS[agentType];
+}
+
+/**
+ * Team agents default to reading content. A comma list replaces that default.
+ */
+function parseTeamCapabilities(raw?: string): Record<string, boolean> {
+  const capabilities: Record<string, boolean> = {};
+  for (const key of TEAM_CAPABILITIES) capabilities[key] = false;
+  if (!raw) {
+    capabilities.cms_read = true;
+    return capabilities;
+  }
+  for (const part of raw.split(',').map((value) => value.trim()).filter(Boolean)) {
+    if (!TEAM_CAPABILITIES.includes(part as (typeof TEAM_CAPABILITIES)[number])) {
+      display.error(`Unknown capability "${part}". Use: ${TEAM_CAPABILITIES.join(', ')}`);
+      process.exit(1);
+    }
+    capabilities[part] = true;
+  }
+  return capabilities;
 }
 
 /**
@@ -114,6 +152,13 @@ async function getAgent(
       display.keyValue('Goal', agent.goal || '-');
     }
 
+    if (agent.agent_type === 'team' && agent.capabilities) {
+      const enabled = Object.entries(agent.capabilities)
+        .filter(([, on]) => on)
+        .map(([name]) => name);
+      display.keyValue('Capabilities', enabled.length > 0 ? enabled.join(', ') : '-');
+    }
+
     display.keyValue('Email Notifications', agent.email_notifications ? 'Yes' : 'No');
     display.keyValue('Require Approval', agent.require_approval ? 'Yes' : 'No');
 
@@ -190,7 +235,7 @@ function buildAgentContext(options: {
 /**
  * Normalize agent type - accept aliases for convenience
  */
-function normalizeAgentType(type: string): 'content' | 'repository' | 'computer_use' {
+function normalizeAgentType(type: string): AgentType {
   const normalized = type.toLowerCase().trim();
 
   // Accept 'code', 'repo', or 'repository' as repository type
@@ -206,8 +251,11 @@ function normalizeAgentType(type: string): 'content' | 'repository' | 'computer_
     return 'computer_use';
   }
 
-  // Invalid type - let it pass through and API will reject
-  display.error(`Invalid agent_type. Must be one of: content, repository (or code/repo), computer_use`);
+  if (normalized === 'team') {
+    return 'team';
+  }
+
+  display.error(`Invalid agent_type. Must be one of: team, content, repository (or code/repo), computer_use`);
   process.exit(1);
 }
 
@@ -240,10 +288,12 @@ async function createAgent(options: {
   timezone?: string;
   // Auth session for computer use agents
   authSession?: string;
+  capabilities?: string;
 }): Promise<void> {
   const bucketSlug = requireBucket();
   const agentType = normalizeAgentType(options.type);
   const isRepository = agentType === 'repository';
+  const isTeam = agentType === 'team';
 
   // Get name if not provided
   const name =
@@ -331,8 +381,8 @@ async function createAgent(options: {
       timezone: options.timezone || 'UTC',
     } : undefined;
 
-    // Build auth_sessions for computer_use agents if session ID provided
-    const authSessions = options.authSession && agentType === 'computer_use'
+    // Build auth_sessions for computer_use and team agents if session ID provided
+    const authSessions = options.authSession && (agentType === 'computer_use' || isTeam)
       ? [{ session_id: options.authSession }]
       : undefined;
 
@@ -351,6 +401,7 @@ async function createAgent(options: {
       email_notifications: options.emailNotifications,
       require_approval: options.requireApproval,
       context,
+      capabilities: isTeam ? parseTeamCapabilities(options.capabilities) : undefined,
     };
 
     const agent = await api.createAgent(bucketSlug, data);
@@ -934,7 +985,7 @@ async function captureAuth(options: {
 export function createAgentsCommands(program: Command): void {
   const agentsCmd = program
     .command('agents')
-    .description('Manage AI agents');
+    .description('Manage AI agents in the current project');
 
   agentsCmd
     .command('list')
@@ -953,10 +1004,11 @@ export function createAgentsCommands(program: Command): void {
     .command('create')
     .alias('add')
     .description('Create a new agent')
-    .requiredOption('-t, --type <type>', 'Agent type (content, code/repo/repository, computer_use)')
+    .requiredOption('-t, --type <type>', 'Agent type (team, content, code/repo/repository, computer_use)')
     .option('-n, --name <name>', 'Agent name')
     .option('-p, --prompt <prompt>', 'Agent prompt')
-    .option('-m, --model <model>', 'AI model (default: opus-4.5 for content/repo, haiku-4.5 for computer_use)')
+    .option('-m, --model <model>', 'AI model (default: opus-5.6 for team/content/repo, haiku-5.5 for computer_use)')
+    .option('--capabilities <list>', 'Team agent capabilities, comma-separated (default: cms_read)')
     .option('-e, --emoji <emoji>', 'Agent emoji')
     .option('--repository-id <id>', 'Repository ID (for repository type)')
     .option('--base-branch <branch>', 'Base branch (for repository type)')

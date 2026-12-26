@@ -27,7 +27,7 @@ export async function getAgent(bucketSlug: string, agentId: string): Promise<Age
 
 export interface CreateAgentData {
   agent_name: string;
-  agent_type: 'content' | 'repository' | 'computer_use';
+  agent_type: 'content' | 'repository' | 'computer_use' | 'team';
   prompt: string;
   model?: string;
   emoji?: string;
@@ -49,6 +49,7 @@ export interface CreateAgentData {
   }>;
   email_notifications?: boolean;
   require_approval?: boolean;
+  capabilities?: Record<string, boolean>;
 }
 
 export async function createAgent(

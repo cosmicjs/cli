@@ -753,53 +753,70 @@ async function cd(path?: string): Promise<void> {
 }
 
 /**
- * Create a new project with interactive prompts
+ * Create a new project. Flags skip the matching prompts so scripts can run it.
  */
-async function createProject(options: { json?: boolean } = {}): Promise<void> {
-  display.header('Create a New Project');
+async function createProject(options: {
+  json?: boolean;
+  title?: string;
+  description?: string;
+  prompt?: string;
+} = {}): Promise<void> {
+  const flagged = Boolean(
+    options.title || options.prompt || options.description !== undefined || options.json
+  );
+  const nonInteractive = flagged || !process.stdin.isTTY;
 
-  // Step 1: Get project title
-  const projectTitle = await prompts.text({
-    message: 'Project title:',
-    required: true,
-  });
+  if (!options.json) display.header('Create a New Project');
 
-  // Step 2: Get project description (optional)
-  const description = await prompts.text({
-    message: 'Description (optional):',
-    required: false,
-  });
-
-  // Step 3: Choose how to start (default to AI)
-  const startMethod = await prompts.select<'scratch' | 'ai' | 'template'>({
-    message: 'How would you like to start?',
-    choices: [
-      { name: 'ai', message: 'Use AI to generate content model' },
-      { name: 'template', message: 'Use a quick start template' },
-      { name: 'scratch', message: 'Start from scratch' },
-    ],
-  });
-
-  let aiPrompt: string | undefined;
-
-  if (startMethod === 'template') {
-    // Show quick start templates
-    const templateChoice = await prompts.select<string>({
-      message: 'Choose a template:',
-      choices: QUICK_START_TEMPLATES.map(t => ({
-        name: t.name,
-        message: `${t.name} - "${t.prompt}"`,
-      })),
-    });
-
-    const template = QUICK_START_TEMPLATES.find(t => t.name === templateChoice);
-    aiPrompt = template?.prompt;
-  } else if (startMethod === 'ai') {
-    // Get custom AI prompt
-    aiPrompt = await prompts.text({
-      message: 'Describe your content model:',
+  let projectTitle = options.title?.trim();
+  if (!projectTitle) {
+    if (nonInteractive) {
+      display.error('Pass --title <title> to create a project without prompts.');
+      process.exit(1);
+    }
+    projectTitle = await prompts.text({
+      message: 'Project title:',
       required: true,
     });
+  }
+
+  let description = options.description;
+  if (description === undefined && !nonInteractive) {
+    description = await prompts.text({
+      message: 'Description (optional):',
+      required: false,
+    });
+  }
+
+  let aiPrompt: string | undefined = options.prompt?.trim() || undefined;
+
+  if (!aiPrompt && !nonInteractive) {
+    const startMethod = await prompts.select<'scratch' | 'ai' | 'template'>({
+      message: 'How would you like to start?',
+      choices: [
+        { name: 'ai', message: 'Use AI to generate content model' },
+        { name: 'template', message: 'Use a quick start template' },
+        { name: 'scratch', message: 'Start from scratch' },
+      ],
+    });
+
+    if (startMethod === 'template') {
+      const templateChoice = await prompts.select<string>({
+        message: 'Choose a template:',
+        choices: QUICK_START_TEMPLATES.map(t => ({
+          name: t.name,
+          message: `${t.name} - "${t.prompt}"`,
+        })),
+      });
+
+      const template = QUICK_START_TEMPLATES.find(t => t.name === templateChoice);
+      aiPrompt = template?.prompt;
+    } else if (startMethod === 'ai') {
+      aiPrompt = await prompts.text({
+        message: 'Describe your content model:',
+        required: true,
+      });
+    }
   }
 
   // Create the project
@@ -850,8 +867,11 @@ async function createProject(options: { json?: boolean } = {}): Promise<void> {
     display.newline();
     display.success(`Context set to ${chalk.cyan(`/${projectId}/${bucketSlug}`)}`);
 
-    // If AI prompt was used, offer to start chat
-    if (aiPrompt) {
+    // Flag-driven creates skip the chat offer. The prompt is stored on the project.
+    if (aiPrompt && nonInteractive) {
+      display.newline();
+      display.info(`Build the content model with: ${chalk.cyan(`cosmic content -p ${JSON.stringify(aiPrompt)}`)}`);
+    } else if (aiPrompt) {
       display.newline();
       const startAiChat = await prompts.offer({
         message: 'Start AI chat to build your content model?',

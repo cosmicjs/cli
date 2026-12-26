@@ -40,7 +40,7 @@ describe('personalTokenFromEnv', () => {
     else process.env.COSMIC_PROJECT_TOKEN = saved.project;
   });
 
-  it('returns a Personal Access Token', () => {
+  it('returns an Account Token', () => {
     process.env.COSMIC_TOKEN = 'cos_personal';
     delete process.env.COSMIC_PROJECT_TOKEN;
     expect(personalTokenFromEnv()).toBe('cos_personal');

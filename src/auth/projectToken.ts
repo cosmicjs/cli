@@ -31,12 +31,12 @@ export function getProjectToken(): string | undefined {
 }
 
 /**
- * The Personal Access Token from COSMIC_TOKEN, if any.
+ * The Account Token from COSMIC_TOKEN, if any.
  *
  * `cosmic run` sets COSMIC_TOKEN and COSMIC_PROJECT_TOKEN to the same
  * short-lived project token, so the SDKs and the CLI both pick it up. A
- * COSMIC_TOKEN equal to the project token is that project token, not a
- * Personal Access Token.
+ * COSMIC_TOKEN equal to the project token is that project token, not an
+ * Account Token.
  */
 export function personalTokenFromEnv(): string | undefined {
   const token = process.env.COSMIC_TOKEN;

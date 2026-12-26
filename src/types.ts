@@ -26,7 +26,7 @@ export interface CosmicCredentials {
   writeKey?: string;
   // Project API token for content commands (alternative to bucket keys)
   projectToken?: string;
-  // Whether a `cos_` token seen in COSMIC_TOKEN is a Personal Access Token or a
+  // Whether a `cos_` token seen in COSMIC_TOKEN is an Account Token or a
   // project token, keyed by a SHA-256 prefix of the token
   envTokenKinds?: Record<string, 'personal' | 'project'>;
   // Agent signup auth (stored after `cosmic agent-signup` so subsequent
@@ -328,7 +328,7 @@ export interface AgentAuthSession {
 export interface Agent {
   id: string;
   agent_name: string;
-  agent_type: 'content' | 'repository' | 'computer_use';
+  agent_type: 'content' | 'repository' | 'computer_use' | 'team';
   prompt: string;
   model?: string;
   emoji?: string;
@@ -337,6 +337,7 @@ export interface Agent {
   start_url?: string;
   goal?: string;
   context?: Record<string, unknown>;
+  capabilities?: Record<string, boolean>;
   schedule?: AgentSchedule;
   auth_sessions?: AgentAuthSession[];
   email_notifications?: boolean;
