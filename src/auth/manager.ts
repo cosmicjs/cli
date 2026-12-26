@@ -12,6 +12,7 @@ import {
   getApiUrl,
 } from '../config/store.js';
 import { createHash } from 'crypto';
+import { hostname } from 'os';
 import type { CosmicUser, CosmicCredentials } from '../types.js';
 import { CLI_VERSION } from '../version.js';
 import { personalTokenFromEnv } from './projectToken.js';
@@ -203,6 +204,69 @@ export function authenticateWithBucketKeys(
     user: undefined,
     expiresAt: undefined,
   });
+}
+
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+type DeviceStart = {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+};
+
+/**
+ * Start a browser login. The CLI shows the code and polls until the person
+ * approves it in the dashboard.
+ */
+export async function startBrowserLogin(): Promise<DeviceStart> {
+  const response = await fetch(`${getApiUrl()}/cli/oauth/device`, {
+    method: 'POST',
+    headers: getCommonHeaders(),
+    body: JSON.stringify({
+      client_id: 'cosmic-cli',
+      client_name: hostname() || 'Cosmic CLI',
+    }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.device_code || !data?.user_code) {
+    throw new Error(data?.error_description || 'Could not start browser login.');
+  }
+  return data as DeviceStart;
+}
+
+export async function pollBrowserLogin(
+  device: DeviceStart,
+  { signal }: { signal?: AbortSignal } = {}
+): Promise<{ user: CosmicUser; accessToken: string }> {
+  const deadline = Date.now() + device.expires_in * 1000;
+  let waitMs = Math.max(device.interval, 1) * 1000;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error('Login cancelled.');
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const response = await fetch(`${getApiUrl()}/cli/oauth/token`, {
+      method: 'POST',
+      headers: getCommonHeaders(),
+      body: JSON.stringify({
+        grant_type: DEVICE_GRANT,
+        device_code: device.device_code,
+        client_id: 'cosmic-cli',
+      }),
+    });
+    const data = await response.json().catch(() => null);
+    if (response.ok && data?.access_token) {
+      return authenticateWithToken(data.access_token);
+    }
+    if (data?.error === 'authorization_pending') continue;
+    if (data?.error === 'slow_down') {
+      waitMs += 1000;
+      continue;
+    }
+    throw new Error(data?.error_description || 'Browser login failed.');
+  }
+  throw new Error('The login expired. Run cosmic login again.');
 }
 
 /**
@@ -451,6 +515,8 @@ export default {
   resendVerificationEmail,
   authenticateWithPassword,
   authenticateWithToken,
+  startBrowserLogin,
+  pollBrowserLogin,
   authenticateWithBucketKeys,
   getAccessToken,
   getCurrentUser,

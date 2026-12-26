@@ -159,22 +159,26 @@ These options work on the root command. `--json` is on data and mutation command
 
 ### `cosmic login`
 
-Login to your Cosmic account with email/password or an Account Token.
+Opens the browser, shows a code, and waits until you approve it. The CLI stores an account token. `--password-login` still asks for email and password, and prints a warning.
 
 ```bash
-# Interactive email/password login
+# Browser login
 cosmic login
 
 # Login with an Account Token
 cosmic login --token cos_YOUR_TOKEN
+
+# Email and password, until the next major version
+cosmic login --password-login
 ```
 
 **Options:**
 
 | Flag | Description |
 |---|---|
-| `-e, --email <email>` | Email address |
+| `-e, --email <email>` | Email address, with `--password-login` |
 | `-p, --password <password>` | Password |
+| `--password-login` | Log in with email and password instead of the browser |
 | `-t, --token <token>` | Account Token (cos_...) |
 | `--project-token <token>` | Project API token (cos_...) for content commands, limited to its scopes |
 | `--bucket <slug>` | Bucket slug to use with `--project-token` |
