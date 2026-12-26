@@ -608,7 +608,7 @@ async function getAgentExecution(
  */
 async function deleteAgent(
   agentId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -628,6 +628,9 @@ async function deleteAgent(
     spinner.start('Deleting agent...');
     await api.deleteAgent(bucketSlug, agentId);
     spinner.succeed('Agent deleted');
+    if (options.json) {
+      display.json({ deleted: true, id: agentId });
+    }
   } catch (error) {
     spinner.fail('Failed to delete agent');
     display.error((error as Error).message);
@@ -1011,6 +1014,7 @@ export function createAgentsCommands(program: Command): void {
     .alias('rm')
     .description('Delete an agent')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteAgent);
 
   agentsCmd

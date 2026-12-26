@@ -384,7 +384,10 @@ async function getExecution(
 /**
  * Cancel execution
  */
-async function cancelExecution(executionId: string): Promise<void> {
+async function cancelExecution(
+  executionId: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
   const bucketSlug = requireBucket();
 
   try {
@@ -392,7 +395,11 @@ async function cancelExecution(executionId: string): Promise<void> {
     const execution = await api.cancelExecution(bucketSlug, executionId);
     spinner.succeed(`Execution cancelled`);
 
-    display.keyValue('Status', display.formatStatus(execution.status));
+    if (options.json) {
+      display.json(execution);
+    } else {
+      display.keyValue('Status', display.formatStatus(execution.status));
+    }
   } catch (error) {
     spinner.fail('Failed to cancel execution');
     display.error((error as Error).message);
@@ -747,7 +754,7 @@ async function removeStepFromWorkflow(
  */
 async function deleteWorkflow(
   workflowId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -767,6 +774,9 @@ async function deleteWorkflow(
     spinner.start('Deleting workflow...');
     await api.deleteWorkflow(bucketSlug, workflowId);
     spinner.succeed('Workflow deleted');
+    if (options.json) {
+      display.json({ deleted: true, id: workflowId });
+    }
   } catch (error) {
     spinner.fail('Failed to delete workflow');
     display.error((error as Error).message);
@@ -840,6 +850,7 @@ export function createWorkflowsCommands(program: Command): void {
     .alias('rm')
     .description('Delete a workflow')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteWorkflow);
 
   workflowsCmd
@@ -861,6 +872,7 @@ export function createWorkflowsCommands(program: Command): void {
   workflowsCmd
     .command('cancel <executionId>')
     .description('Cancel a running execution')
+    .option('--json', 'Output as JSON')
     .action(cancelExecution);
 }
 

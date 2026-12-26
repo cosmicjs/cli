@@ -612,7 +612,7 @@ async function checkPayment(
 /**
  * Cancel plan subscription
  */
-async function cancelPlan(options: { force?: boolean }): Promise<void> {
+async function cancelPlan(options: { force?: boolean; json?: boolean }): Promise<void> {
   requireAuth();
   const projectId = requireProject();
 
@@ -631,6 +631,9 @@ async function cancelPlan(options: { force?: boolean }): Promise<void> {
     spinner.start('Cancelling plan...');
     const result = await cancelProjectPlanSubscription(projectId);
     spinner.succeed(result.message || 'Successfully cancelled plan');
+    if (options.json) {
+      display.json(result);
+    }
   } catch (error) {
     spinner.fail('Failed to cancel plan');
     display.error((error as Error).message);
@@ -984,7 +987,7 @@ async function subscribeAddon(
  */
 async function cancelAddon(
   addonId: string,
-  options: TargetOptions & { force?: boolean }
+  options: TargetOptions & { force?: boolean; json?: boolean }
 ): Promise<void> {
   requireAuth();
   const target = requireTarget(options);
@@ -1004,6 +1007,9 @@ async function cancelAddon(
     spinner.start('Cancelling addon...');
     const result = await cancelAddonSubscription(target, addonId);
     spinner.succeed(result.message || 'Successfully cancelled addon');
+    if (options.json) {
+      display.json(result);
+    }
   } catch (error) {
     spinner.fail('Failed to cancel addon');
     display.error((error as Error).message);
@@ -1233,6 +1239,7 @@ export function createBillingCommands(program: Command): void {
     .command('cancel')
     .description('Cancel current plan subscription')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(cancelPlan);
 
   // Addons
@@ -1266,6 +1273,7 @@ export function createBillingCommands(program: Command): void {
     .description('Cancel an addon subscription')
     .option('--workspace', 'Use the current workspace instead of the project')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(cancelAddon);
 }
 

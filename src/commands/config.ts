@@ -187,7 +187,18 @@ async function use(
 /**
  * Context command - show current context
  */
-function context(): void {
+function context(options: { json?: boolean } = {}): void {
+  if (options.json) {
+    display.json({
+      workspace: getCurrentWorkspaceSlug() || null,
+      project: getCurrentProjectSlug() || null,
+      bucket: getCurrentBucketSlug() || null,
+      model: getDefaultModel(),
+      environment: getApiEnv(),
+      dapi_url: getApiUrl(),
+    });
+    return;
+  }
   display.header('Current Context');
   display.keyValue('Workspace', getCurrentWorkspaceSlug() || chalk.dim('not set'));
   display.keyValue('Project', getCurrentProjectSlug() || chalk.dim('not set'));
@@ -221,7 +232,11 @@ function context(): void {
 /**
  * Config set command
  */
-function configSet(key: string, value: string): void {
+function configSet(
+  key: string,
+  value: string,
+  options: { json?: boolean } = {},
+): void {
   const validKeys = ['defaultModel', 'apiUrl', 'sdkUrl'] as const;
 
   if (!validKeys.includes(key as any)) {
@@ -231,6 +246,11 @@ function configSet(key: string, value: string): void {
   }
 
   setConfigValue(key as 'defaultModel' | 'apiUrl' | 'sdkUrl', value);
+  if (options.json) {
+    display.json({ key, value });
+    if (key === 'sdkUrl') clearSDKClient();
+    return;
+  }
   display.success(`Set ${chalk.cyan(key)} to ${chalk.green(value)}`);
 
   // Clear SDK client cache if URL changed
@@ -243,17 +263,26 @@ function configSet(key: string, value: string): void {
 /**
  * Config get command
  */
-function configGet(key?: string): void {
+function configGet(key?: string, options: { json?: boolean } = {}): void {
   const config = getConfig();
 
   if (key) {
     const value = (config as Record<string, unknown>)[key];
     if (value !== undefined) {
-      console.log(value);
+      if (options.json) {
+        display.json({ key, value });
+      } else {
+        console.log(value);
+      }
     } else {
       display.error(`Config key not found: ${key}`);
       process.exit(1);
     }
+    return;
+  }
+
+  if (options.json) {
+    display.json(config);
     return;
   }
 
@@ -267,11 +296,16 @@ function configGet(key?: string): void {
 /**
  * Workspaces command - list workspaces
  */
-async function workspaces(): Promise<void> {
+async function workspaces(options: { json?: boolean } = {}): Promise<void> {
   try {
     spinner.start('Loading workspaces...');
     const workspaceList = await api.listWorkspaces();
     spinner.succeed(`Found ${workspaceList.length} workspace(s)`);
+
+    if (options.json) {
+      display.json(workspaceList);
+      return;
+    }
 
     if (workspaceList.length === 0) {
       display.info('No workspaces found');
@@ -302,7 +336,7 @@ async function workspaces(): Promise<void> {
 /**
  * Projects command - list projects
  */
-async function projects(options: { workspace?: string; all?: boolean } = {}): Promise<void> {
+async function projects(options: { workspace?: string; all?: boolean; json?: boolean } = {}): Promise<void> {
   // Use provided ID, or stored workspace ID, or look up by stored slug
   let wsId = options.workspace || getCurrentWorkspaceId();
 
@@ -324,6 +358,11 @@ async function projects(options: { workspace?: string; all?: boolean } = {}): Pr
       spinner.succeed(`Found ${projectList.length} project(s) in workspace`);
     } else {
       spinner.succeed(`Found ${projectList.length} default project(s)`);
+    }
+
+    if (options.json) {
+      display.json(projectList);
+      return;
     }
 
     if (projectList.length === 0) {
@@ -363,7 +402,7 @@ async function projects(options: { workspace?: string; all?: boolean } = {}): Pr
 /**
  * Models command - list available AI models
  */
-async function models(): Promise<void> {
+async function models(options: { json?: boolean } = {}): Promise<void> {
   try {
     const bucketSlug = getCurrentBucketSlug();
     if (!bucketSlug) {
@@ -374,6 +413,11 @@ async function models(): Promise<void> {
     spinner.start('Loading models...');
     const modelList = await api.listModels(bucketSlug);
     spinner.succeed(`Found ${modelList.length} model(s)`);
+
+    if (options.json) {
+      display.json(modelList);
+      return;
+    }
 
     if (modelList.length === 0) {
       display.info('No models found');
@@ -416,10 +460,21 @@ async function models(): Promise<void> {
 /**
  * Keys command - manage bucket API keys
  */
-async function keys(action?: string): Promise<void> {
+async function keys(
+  action?: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
   const currentKeys = getBucketKeys();
 
   if (!action || action === 'show') {
+    if (options.json) {
+      display.json({
+        bucket: currentKeys.bucketSlug ?? null,
+        read_key: currentKeys.readKey ?? null,
+        write_key: currentKeys.writeKey ?? null,
+      });
+      return;
+    }
     // Show current keys
     display.header('Bucket API Keys');
     display.keyValue('Bucket', currentKeys.bucketSlug || chalk.dim('(not set)'));
@@ -467,6 +522,10 @@ async function keys(action?: string): Promise<void> {
     // Clear SDK client cache so it uses new keys
     clearSDKClient();
 
+    if (options.json) {
+      display.json({ saved: true, bucket: bucketSlug });
+      return;
+    }
     display.success('Bucket keys saved successfully!');
     display.info(`AI features will now use the ${chalk.cyan(bucketSlug)} bucket.`);
     return;
@@ -479,6 +538,10 @@ async function keys(action?: string): Promise<void> {
       writeKey: undefined,
     });
     clearSDKClient();
+    if (options.json) {
+      display.json({ cleared: true });
+      return;
+    }
     display.success('Bucket keys cleared.');
     return;
   }
@@ -504,12 +567,14 @@ export function createConfigCommands(program: Command): void {
   program
     .command('context')
     .description('Show current working context')
+    .option('--json', 'Output as JSON')
     .action(context);
 
   program
     .command('workspaces')
     .alias('ws')
     .description('List workspaces')
+    .option('--json', 'Output as JSON')
     .action(workspaces);
 
   // Projects command with subcommands
@@ -523,24 +588,30 @@ export function createConfigCommands(program: Command): void {
     .description('List projects (in workspace or default)')
     .option('--workspace <id>', 'Workspace ID')
     .option('--default', 'List default projects (not in any workspace)')
-    .action((options) => projects({ workspace: options.workspace, all: options.default }));
+    .option('--json', 'Output as JSON')
+    .action((options) => projects({ workspace: options.workspace, all: options.default, json: options.json }));
 
   projectsCmd
     .command('create')
     .description('Create a new project')
+    .option('--json', 'Output as JSON')
     .action(createProject);
 
   // Default action for 'projects' without subcommand is to list
-  projectsCmd.action((options) => projects({ workspace: options.workspace, all: options.default }));
+  projectsCmd
+    .option('--json', 'Output as JSON')
+    .action((options) => projects({ workspace: options.workspace, all: options.default, json: options.json }));
 
   program
     .command('models')
     .description('List available AI models')
+    .option('--json', 'Output as JSON')
     .action(models);
 
   program
     .command('keys [action]')
     .description('Manage bucket API keys (show, set, clear)')
+    .option('--json', 'Output as JSON')
     .action(keys);
 
   // Config subcommand
@@ -551,11 +622,13 @@ export function createConfigCommands(program: Command): void {
   configCmd
     .command('set <key> <value>')
     .description('Set a configuration value')
+    .option('--json', 'Output as JSON')
     .action(configSet);
 
   configCmd
     .command('get [key]')
     .description('Get configuration value(s)')
+    .option('--json', 'Output as JSON')
     .action(configGet);
 }
 

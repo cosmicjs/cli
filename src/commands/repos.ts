@@ -459,7 +459,7 @@ async function createEnvFile(targetDir: string, bucketSlug: string): Promise<voi
  */
 async function deleteRepository(
   repositoryId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -488,6 +488,9 @@ async function deleteRepository(
     spinner.start('Deleting repository...');
     await api.deleteRepository(bucketSlug, repositoryId);
     spinner.succeed('Repository disconnected');
+    if (options.json) {
+      display.json({ deleted: true, id: repositoryId });
+    }
   } catch (error) {
     spinner.fail('Failed to delete repository');
     display.error((error as Error).message);
@@ -614,7 +617,7 @@ async function createBranch(
 async function deleteBranch(
   repositoryId: string,
   branchName: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -634,6 +637,9 @@ async function deleteBranch(
     spinner.start(`Deleting branch "${branchName}"...`);
     await api.deleteBranch(bucketSlug, repositoryId, branchName);
     spinner.succeed('Branch deleted');
+    if (options.json) {
+      display.json({ deleted: true, branch: branchName });
+    }
   } catch (error) {
     spinner.fail('Failed to delete branch');
     display.error((error as Error).message);
@@ -966,6 +972,7 @@ async function mergePullRequest(
     title?: string;
     message?: string;
     force?: boolean;
+    json?: boolean;
   }
 ): Promise<void> {
   const bucketSlug = requireBucket();
@@ -1014,7 +1021,9 @@ async function mergePullRequest(
 
     if (result.merged) {
       spinner.succeed('Pull request merged successfully');
-      if (result.message) {
+      if (options.json) {
+        display.json(result);
+      } else if (result.message) {
         display.info(result.message);
       }
     } else {
@@ -1039,7 +1048,7 @@ async function mergePullRequest(
 async function closePullRequest(
   repositoryId: string,
   pullNumber: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
   validateRepositoryId(repositoryId, 'close');
@@ -1076,6 +1085,9 @@ async function closePullRequest(
     spinner.start(`Closing pull request #${prNumber}...`);
     await api.closePullRequest(bucketSlug, repositoryId, prNumber);
     spinner.succeed('Pull request closed');
+    if (options.json) {
+      display.json({ closed: true, number: prNumber });
+    }
   } catch (error) {
     spinner.fail('Failed to close pull request');
     display.error((error as Error).message);
@@ -1521,6 +1533,7 @@ export function createReposCommands(program: Command): void {
     .alias('rm')
     .description('Disconnect a repository')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteRepository);
 
   reposCmd
@@ -1564,6 +1577,7 @@ export function createReposCommands(program: Command): void {
     .alias('rm')
     .description('Delete a branch')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action((branchName, options, cmd) => {
       const repositoryId = cmd.parent.parent.args[0];
       return deleteBranch(repositoryId, branchName, options);
@@ -1619,6 +1633,7 @@ export function createReposCommands(program: Command): void {
     .option('--title <title>', 'Commit title')
     .option('--message <message>', 'Commit message')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action((repositoryId, pullNumber, options) => {
       validateRepositoryId(repositoryId, 'merge');
       return mergePullRequest(repositoryId, pullNumber, options);
@@ -1628,6 +1643,7 @@ export function createReposCommands(program: Command): void {
     .command('close <repositoryId> <pull_number>')
     .description('Close a pull request')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action((repositoryId, pullNumber, options) => {
       validateRepositoryId(repositoryId, 'close');
       return closePullRequest(repositoryId, pullNumber, options);

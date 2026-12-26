@@ -93,15 +93,19 @@ function getCurrentPath(): string {
 /**
  * pwd command - print working directory
  */
-function pwd(): void {
+function pwd(options: { json?: boolean } = {}): void {
   const path = getCurrentPath();
+  if (options.json) {
+    display.json({ path });
+    return;
+  }
   console.log(chalk.cyan(path));
 }
 
 /**
  * ls command - list contents at current level or specified path
  */
-async function ls(path?: string): Promise<void> {
+async function ls(path?: string, options: { json?: boolean } = {}): Promise<void> {
   const currentProjectId = getCurrentProjectId();
   const currentBucketSlug = getConfigValue('currentBucket'); // Don't use credential fallback
   const currentObjectType = getCurrentObjectType();
@@ -131,29 +135,34 @@ async function ls(path?: string): Promise<void> {
 
   if (parts.length === 0 || targetPath === '/') {
     // List projects (root level)
-    await listProjects();
+    await listProjects(options);
   } else if (parts.length === 1) {
     // List buckets in project
-    await listBuckets(parts[0]);
+    await listBuckets(parts[0], options);
   } else if (parts.length === 2) {
     // List object types in bucket
-    await listObjectTypes(parts[0], parts[1]);
+    await listObjectTypes(parts[0], parts[1], options);
   } else if (parts.length >= 3) {
     // List objects of a type
-    await listObjects(parts[1], parts[2]);
+    await listObjects(parts[1], parts[2], options);
   }
 }
 
 /**
  * List all projects
  */
-async function listProjects(): Promise<void> {
+async function listProjects(options: { json?: boolean } = {}): Promise<void> {
   try {
     spinner.start('Loading...');
     const workspaceId = getCurrentWorkspaceId();
     const workspaceSlug = getConfigValue('currentWorkspace');
     const projectList = await api.listProjects(workspaceId);
     spinner.stop();
+
+    if (options.json) {
+      display.json(projectList);
+      return;
+    }
 
     if (projectList.length === 0) {
       display.info('No projects found');
@@ -210,7 +219,10 @@ async function listProjects(): Promise<void> {
 /**
  * List buckets in a project
  */
-async function listBuckets(projectId: string): Promise<void> {
+async function listBuckets(
+  projectId: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
   try {
     spinner.start('Loading...');
     const project = await api.getProject(projectId);
@@ -219,6 +231,11 @@ async function listBuckets(projectId: string): Promise<void> {
     const projAny = project as Record<string, unknown>;
     const buckets = (projAny.buckets || []) as Array<Record<string, unknown>>;
     const projectTitle = String(projAny.title || projectId);
+
+    if (options.json) {
+      display.json(buckets);
+      return;
+    }
 
     if (buckets.length === 0) {
       display.info('No buckets found');
@@ -251,7 +268,11 @@ async function listBuckets(projectId: string): Promise<void> {
 /**
  * List object types in a bucket (via bucket GET which includes object_types)
  */
-async function listObjectTypes(projectId: string, bucketSlug: string): Promise<void> {
+async function listObjectTypes(
+  projectId: string,
+  bucketSlug: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
   try {
     spinner.start('Loading...');
     const bucket = await api.getBucket(bucketSlug);
@@ -259,6 +280,11 @@ async function listObjectTypes(projectId: string, bucketSlug: string): Promise<v
 
     const bucketAny = bucket as Record<string, unknown>;
     const objectTypes = (bucketAny.object_types || []) as Array<Record<string, unknown>>;
+
+    if (options.json) {
+      display.json(objectTypes);
+      return;
+    }
 
     if (objectTypes.length === 0) {
       display.info('No object types found');
@@ -320,13 +346,22 @@ async function listObjectTypes(projectId: string, bucketSlug: string): Promise<v
 /**
  * List objects of a specific type
  */
-async function listObjects(bucketSlug: string, typeSlug: string): Promise<void> {
+async function listObjects(
+  bucketSlug: string,
+  typeSlug: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
   try {
     spinner.start('Loading...');
     const result = await api.listObjects(bucketSlug, { type: typeSlug, limit: 25 });
     spinner.stop();
 
     const objects = result.objects || [];
+
+    if (options.json) {
+      display.json(result);
+      return;
+    }
 
     if (objects.length === 0) {
       display.info('No objects found');
@@ -720,7 +755,7 @@ async function cd(path?: string): Promise<void> {
 /**
  * Create a new project with interactive prompts
  */
-async function createProject(): Promise<void> {
+async function createProject(options: { json?: boolean } = {}): Promise<void> {
   display.header('Create a New Project');
 
   // Step 1: Get project title
@@ -791,10 +826,6 @@ async function createProject(): Promise<void> {
     const projectId = String(projectAny.id || projectAny._id);
     const bucketSlug = String(bucketAny.slug);
 
-    display.newline();
-    display.keyValue('Project ID', projectId);
-    display.keyValue('Bucket', bucketSlug);
-
     // Auto-set context to the new project/bucket
     setConfigValue('currentProjectId', projectId);
     setConfigValue('currentProject', projectTitle);
@@ -802,6 +833,19 @@ async function createProject(): Promise<void> {
 
     // Store bucket keys if available
     await storeBucketKeys(bucketSlug);
+
+    if (options.json) {
+      display.json({
+        project_id: projectId,
+        bucket: bucketSlug,
+        title: projectTitle,
+      });
+      return;
+    }
+
+    display.newline();
+    display.keyValue('Project ID', projectId);
+    display.keyValue('Bucket', bucketSlug);
 
     display.newline();
     display.success(`Context set to ${chalk.cyan(`/${projectId}/${bucketSlug}`)}`);
@@ -852,11 +896,13 @@ export function createNavigationCommands(program: Command): void {
   program
     .command('pwd')
     .description('Print current working directory (project/bucket path)')
+    .option('--json', 'Output as JSON')
     .action(pwd);
 
   program
     .command('ls [path]')
     .description('List contents (projects, buckets, or objects)')
+    .option('--json', 'Output as JSON')
     .action(ls);
 
   program

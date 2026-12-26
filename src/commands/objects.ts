@@ -258,6 +258,12 @@ async function createObject(options: {
     } else {
       display.keyValue('ID', obj.id);
       display.keyValue('Slug', obj.slug);
+      display.keyValue('Status', obj.status || options.status || 'draft');
+      if ((obj.status || options.status || 'draft') === 'draft') {
+        display.info(
+          `Saved as a draft. The public API will not return it until you publish it: cosmic objects publish ${obj.id}`,
+        );
+      }
     }
   } catch (error) {
     spinner.fail('Failed to create object');
@@ -384,7 +390,7 @@ async function saveDraft(
  */
 async function deleteObjects(
   objectIds: string[],
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   requireBucket();
   const sdk = getSDKClient();
@@ -418,6 +424,9 @@ async function deleteObjects(
       await sdk.objects.deleteOne(id);
     }
     spinner.succeed(`Deleted ${objectIds.length} object(s)`);
+    if (options.json) {
+      display.json({ deleted: true, ids: objectIds });
+    }
   } catch (error) {
     spinner.fail('Failed to delete objects');
     display.error((error as Error).message);
@@ -524,7 +533,10 @@ async function batchObjects(options: {
 /**
  * Publish objects
  */
-async function publishObjects(objectIds: string[]): Promise<void> {
+async function publishObjects(
+  objectIds: string[],
+  options: { json?: boolean } = {},
+): Promise<void> {
   const bucketSlug = requireBucket();
 
   if (objectIds.length === 0) {
@@ -536,6 +548,9 @@ async function publishObjects(objectIds: string[]): Promise<void> {
     spinner.start(`Publishing ${objectIds.length} object(s)...`);
     await api.publishObjects(bucketSlug, objectIds);
     spinner.succeed(`Published ${objectIds.length} object(s)`);
+    if (options.json) {
+      display.json({ published: true, ids: objectIds });
+    }
   } catch (error) {
     spinner.fail('Failed to publish objects');
     display.error((error as Error).message);
@@ -546,7 +561,10 @@ async function publishObjects(objectIds: string[]): Promise<void> {
 /**
  * Unpublish objects
  */
-async function unpublishObjects(objectIds: string[]): Promise<void> {
+async function unpublishObjects(
+  objectIds: string[],
+  options: { json?: boolean } = {},
+): Promise<void> {
   const bucketSlug = requireBucket();
 
   if (objectIds.length === 0) {
@@ -558,6 +576,9 @@ async function unpublishObjects(objectIds: string[]): Promise<void> {
     spinner.start(`Unpublishing ${objectIds.length} object(s)...`);
     await api.unpublishObjects(bucketSlug, objectIds);
     spinner.succeed(`Unpublished ${objectIds.length} object(s)`);
+    if (options.json) {
+      display.json({ unpublished: true, ids: objectIds });
+    }
   } catch (error) {
     spinner.fail('Failed to unpublish objects');
     display.error((error as Error).message);
@@ -677,6 +698,7 @@ export function createObjectsCommands(program: Command): void {
     .alias('rm')
     .description('Delete objects')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteObjects);
 
   objectsCmd
@@ -690,11 +712,13 @@ export function createObjectsCommands(program: Command): void {
   objectsCmd
     .command('publish <ids...>')
     .description('Publish objects')
+    .option('--json', 'Output as JSON')
     .action(publishObjects);
 
   objectsCmd
     .command('unpublish <ids...>')
     .description('Unpublish objects')
+    .option('--json', 'Output as JSON')
     .action(unpublishObjects);
 
   objectsCmd

@@ -244,7 +244,7 @@ async function updateType(
  */
 async function deleteType(
   typeSlug: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -263,6 +263,9 @@ async function deleteType(
     spinner.start('Deleting object type...');
     await api.deleteObjectType(bucketSlug, typeSlug);
     spinner.succeed(`Deleted object type: ${chalk.cyan(typeSlug)}`);
+    if (options.json) {
+      display.json({ deleted: true, slug: typeSlug });
+    }
   } catch (error) {
     spinner.fail('Failed to delete object type');
     display.error((error as Error).message);
@@ -353,6 +356,7 @@ export function createTypesCommands(program: Command): void {
     .alias('rm')
     .description('Delete an object type')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteType);
 
   typesCmd

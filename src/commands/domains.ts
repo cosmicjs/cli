@@ -190,7 +190,7 @@ async function importDomainCmd(
  */
 async function deleteDomainCmd(
   id: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   requireAuth();
 
@@ -209,6 +209,9 @@ async function deleteDomainCmd(
     spinner.start('Deleting domain...');
     await apiDeleteDomain(id);
     spinner.succeed('Deleted domain');
+    if (options.json) {
+      display.json({ deleted: true, id });
+    }
   } catch (error) {
     spinner.fail('Failed to delete domain');
     display.error((error as Error).message);
@@ -242,6 +245,9 @@ async function connectDomainCmd(
         : undefined,
     });
     spinner.succeed('Connected domain to repository');
+    if (options.json) {
+      display.json({ connected: true, id, repository_id: repositoryId });
+    }
   } catch (error) {
     spinner.fail('Failed to connect domain');
     display.error((error as Error).message);
@@ -254,7 +260,7 @@ async function connectDomainCmd(
  */
 async function disconnectDomainCmd(
   id: string,
-  options: { repo?: string }
+  options: { repo?: string; json?: boolean }
 ): Promise<void> {
   requireAuth();
 
@@ -269,6 +275,9 @@ async function disconnectDomainCmd(
     spinner.start('Disconnecting domain from repository...');
     await apiDisconnectDomain(id, { repository_id: repositoryId });
     spinner.succeed('Disconnected domain from repository');
+    if (options.json) {
+      display.json({ disconnected: true, id, repository_id: repositoryId });
+    }
   } catch (error) {
     spinner.fail('Failed to disconnect domain');
     display.error((error as Error).message);
@@ -445,7 +454,7 @@ async function updateDnsRecordCmd(
 async function deleteDnsRecordCmd(
   domainId: string,
   recordId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   requireAuth();
 
@@ -464,6 +473,9 @@ async function deleteDnsRecordCmd(
     spinner.start('Deleting DNS record...');
     await apiDeleteDnsRecord(domainId, recordId);
     spinner.succeed('Deleted DNS record');
+    if (options.json) {
+      display.json({ deleted: true, domain_id: domainId, record_id: recordId });
+    }
   } catch (error) {
     spinner.fail('Failed to delete DNS record');
     display.error((error as Error).message);
@@ -515,6 +527,7 @@ export function createDomainsCommands(program: Command): void {
     .alias('rm')
     .description('Delete a domain')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteDomainCmd);
 
   domainsCmd
@@ -530,6 +543,7 @@ export function createDomainsCommands(program: Command): void {
     .command('disconnect <id>')
     .description('Disconnect domain from a repository')
     .option('-r, --repo <repoId>', 'Repository ID')
+    .option('--json', 'Output as JSON')
     .action(disconnectDomainCmd);
 
   // DNS subcommands
@@ -572,6 +586,7 @@ export function createDomainsCommands(program: Command): void {
     .alias('rm')
     .description('Delete a DNS record')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteDnsRecordCmd);
 }
 
