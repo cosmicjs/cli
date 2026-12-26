@@ -78,10 +78,10 @@ To deploy an existing repository:
 
 ```bash
 cosmic repos list --json
-cosmic deploy start REPOSITORY_ID --watch
+cosmic deploy start REPOSITORY_ID --watch --yes
 ```
 
-`deploy start` needs the repository ID from `repos list`.
+`deploy start` needs the repository ID from `repos list`. `--yes` approves the deploy without a prompt.
 
 ## Authentication
 
