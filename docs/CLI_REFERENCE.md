@@ -2002,14 +2002,15 @@ cosmic agents get <id> --json
 Create a new agent.
 
 ```bash
-cosmic agents create --type content
-cosmic agents add --type repo                # Alias
+cosmic agents create --name "Editor" --prompt "Help edit posts"
+cosmic agents create --capabilities cms_read,cms_write
+cosmic agents add --type repo                # Alias, older repository type
 ```
 
 **Options:**
 | Option | Description |
 |--------|-------------|
-| `-t, --type <type>` | **Required.** Agent type: `team`, `content`, `repository` (or `code`/`repo`), `computer_use` |
+| `-t, --type <type>` | Agent type. Defaults to `team`. Older types `content`, `repository` (or `code`/`repo`), and `computer_use` still work |
 | `-n, --name <name>` | Agent name |
 | `-p, --prompt <prompt>` | Agent prompt/instructions |
 | `-m, --model <model>` | AI model (default: opus-5.6 for team/content/repo, haiku-5.5 for computer_use) |
@@ -2335,7 +2336,7 @@ cosmic update --ask                          # Explore code without changes
 
 ### `cosmic automate`
 
-Shortcut for automation mode chat. Create AI agents and workflows with natural language.
+Shortcut for automation mode chat. Create AI agents and workflows with natural language. Agents it creates are team agents, and each workflow step runs a saved agent.
 
 ```bash
 cosmic automate                                # Start automate chat
@@ -2512,10 +2513,10 @@ cosmic deploy redeploy <repoId> --branch main --watch
 
 ```bash
 # Create agents
-cosmic agents create --type content --name "Writer" \
+cosmic agents create --name "Writer" --capabilities cms_read,cms_write \
   --prompt "Write engaging blog posts" --run
 
-cosmic agents create --type content --name "Editor" \
+cosmic agents create --name "Editor" --capabilities cms_read,cms_write \
   --prompt "Edit and improve blog posts"
 
 # Create workflow

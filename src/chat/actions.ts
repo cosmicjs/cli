@@ -28,6 +28,60 @@ import { select } from '../utils/prompts.js';
 import { state } from './state.js';
 import { addIdsToMetafields, askConfirmation } from './utils.js';
 import { processMetafieldImages, processUnsplashUrls, uploadUnsplashImage } from './images.js';
+
+const TEAM_CAPABILITIES = new Set([
+  'cms_read',
+  'cms_write',
+  'workflow_execute',
+  'agent_delegate',
+  'api_request',
+  'notify_send',
+  'web_browse',
+  'computer_use',
+  'agent_manage',
+  'code_read',
+  'code_write',
+  'insights_read',
+]);
+
+// Older prompts named a type instead of capabilities. Map those so a stale
+// model reply still creates a working team agent.
+const LEGACY_TYPE_CAPABILITIES: Record<string, string[]> = {
+  content: ['cms_read', 'cms_write'],
+  repository: ['code_read', 'code_write'],
+  code: ['code_read', 'code_write'],
+  repo: ['code_read', 'code_write'],
+  computer_use: ['computer_use', 'web_browse'],
+};
+
+export function teamCapabilitiesFor(action: {
+  capabilities?: unknown;
+  type?: unknown;
+}): Record<string, boolean> {
+  const requested = Array.isArray(action.capabilities)
+    ? action.capabilities.map(String)
+    : typeof action.type === 'string'
+      ? LEGACY_TYPE_CAPABILITIES[action.type] || []
+      : [];
+  const enabled = requested.filter((cap) => TEAM_CAPABILITIES.has(cap));
+  if (enabled.length === 0) enabled.push('cms_read');
+
+  const capabilities: Record<string, boolean> = {};
+  for (const cap of TEAM_CAPABILITIES) capabilities[cap] = enabled.includes(cap);
+  return capabilities;
+}
+
+export function workflowStepProblem(steps: unknown): string | null {
+  if (!Array.isArray(steps)) return null;
+  for (const step of steps as Array<Record<string, any>>) {
+    if (step?.type && step.type !== 'agent') continue;
+    const agentId = step?.config?.agent_id;
+    if (typeof agentId !== 'string' || !agentId || agentId.startsWith('<')) {
+      return `Step ${step?.step_number ?? '?'} ("${step?.name ?? 'unnamed'}") needs config.agent_id of an existing agent. Create the agent first, then build the workflow.`;
+    }
+  }
+  return null;
+}
 import { updateObjectReferences } from './contentInstaller.js';
 import { formatObjectDetails } from './prompts.js';
 
@@ -262,7 +316,7 @@ export async function executeAction(actionJson: string): Promise<string> {
         }
 
         console.log();
-        process.stdout.write(chalk.yellow(`  Create agent "${action.name}" (${action.type || 'content'})? `));
+        process.stdout.write(chalk.yellow(`  Create agent "${action.name}"? `));
         const confirmed = await askConfirmation();
 
         if (!confirmed) {
@@ -273,7 +327,8 @@ export async function executeAction(actionJson: string): Promise<string> {
         try {
           const agentData: Record<string, unknown> = {
             agent_name: action.name,
-            agent_type: action.type || 'content',
+            agent_type: 'team',
+            capabilities: teamCapabilitiesFor(action),
             prompt: action.prompt || 'You are a helpful content writing assistant.',
             model: action.model || 'claude-opus-5-6',
             emoji: action.emoji || '🤖',
@@ -466,6 +521,11 @@ export async function executeAction(actionJson: string): Promise<string> {
 
         if (!confirmed) {
           return chalk.dim('Cancelled.');
+        }
+
+        const stepProblem = workflowStepProblem(action.steps);
+        if (stepProblem) {
+          return `Error: ${stepProblem}`;
         }
 
         spinner.start('Creating workflow...');

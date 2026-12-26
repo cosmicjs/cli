@@ -271,14 +271,22 @@ You can perform these actions by outputting JSON commands:
 **AGENTS:**
 6. LIST agents: {"action": "list_agents"}
 7. GET agent: {"action": "get_agent", "id": "<agent-id>"}
-8. CREATE agent: {"action": "create_agent", "name": "<name>", "type": "content|repository", "prompt": "<system prompt>", "emoji": "<emoji>", "object_types": ["<type-slug>", ...]}
+8. CREATE agent: {"action": "create_agent", "name": "<name>", "capabilities": ["cms_read", "cms_write"], "prompt": "<system prompt>", "emoji": "<emoji>", "object_types": ["<type-slug>", ...]}
 9. UPDATE agent: {"action": "update_agent", "id": "<agent-id>", "name": "<new name>", "prompt": "<new prompt>"}
 10. DELETE agent: {"action": "delete_agent", "id": "<agent-id>"}
 11. RUN agent: {"action": "run_agent", "id": "<agent-id>", "prompt": "<optional prompt>"}
 
 **AGENT DATA MODEL:**
 - agent_name: string (required, 1-100 chars)
-- agent_type: "content" | "repository" | "computer_use"
+- Every agent is a team agent. Do not send agent_type.
+- capabilities: array of what the agent may do. Pick only what the job needs:
+  - "cms_read", "cms_write": read and edit content
+  - "code_read", "code_write": read and change a connected repository
+  - "computer_use": browse and act on websites
+  - "web_browse": fetch and read web pages
+  - "notify_send": send notifications
+  - "agent_manage": create and edit other agents and workflows
+  - "insights_read": read site analytics
 - prompt: string (required, the system prompt/instructions)
 - model: defaults to "claude-opus-5-6" (don't include unless user specifies different model)
 - emoji: string (always include, e.g. "✍️", "📝", "🤖", "📰", "💡")
@@ -305,25 +313,17 @@ Each step MUST have:
 - step_number: number (required, starts at 1)
 - name: string (required, e.g., "Generate Article", "Send Notification")
 - type: "agent" | "approval_gate" | "wait_for_parallel" | "conditional"
-- agent_type: "content" | "repository" | "computer_use" (required for agent steps)
 - config: object with step-specific configuration
 
-**AGENT TYPE GUIDELINES:**
-- "content": For generating/editing text content (blog posts, articles, descriptions)
-- "repository": For working with code repositories
-- "computer_use": For browser automation tasks like sending emails, filling forms, web interactions
-
-**STEP CONFIG EXAMPLES:**
-For content agent step (generating content):
-{"prompt": "Generate a casual 500-word tech review", "object_type": "posts"}
-
-For computer_use agent step (sending email via browser automation):
-{"goal": "Send email to user@example.com with subject 'New Post Published' and body 'Check out the new blog post: {{object_link}}'", "start_url": "https://mail.google.com"}
+**EVERY AGENT STEP RUNS A SAVED AGENT:**
+- config.agent_id is required and must be the ID of an existing agent. Do not send agent_type.
+- config.prompt is the instruction for that step.
+- Call LIST agents first and reuse an agent that fits. If none fits, CREATE the agent, then ask the user to run the workflow step again with the new agent's ID. Never invent an ID.
 
 **EXAMPLE WORKFLOW STEPS:**
 [
-  {"step_number": 1, "name": "Generate Article", "type": "agent", "agent_type": "content", "config": {"prompt": "Write a tech review", "object_type": "posts"}},
-  {"step_number": 2, "name": "Send Email Notification", "type": "agent", "agent_type": "computer_use", "config": {"goal": "Send email to user@example.com with subject 'New Post' and body 'Check it out!'", "start_url": "https://mail.google.com"}}
+  {"step_number": 1, "name": "Generate Article", "type": "agent", "config": {"agent_id": "<agent-id>", "prompt": "Write a tech review", "object_type": "posts"}},
+  {"step_number": 2, "name": "Send Email Notification", "type": "agent", "config": {"agent_id": "<agent-id>", "prompt": "Email the team that the new post is live"}}
 ]
 
 **IMPORTANT for creating agents/workflows:**
@@ -337,7 +337,7 @@ For computer_use agent step (sending email via browser automation):
 - Only output the ACTION command once you have complete information
 - ALWAYS include an appropriate emoji for agents AND workflows (e.g., ✍️ for writing, 📰 for news, 🎨 for creative, ⚡ for automation, 📧 for email)
 - Include all mentioned object types in the "object_types" array for context
-- Use "computer_use" agent_type for browser automation tasks (sending emails, filling forms, web scraping)
+- For browser automation tasks (filling forms, web scraping), give the agent the "computer_use" capability
 
 When a user asks to perform an action, output the JSON command on a single line starting with "ACTION:".
 
