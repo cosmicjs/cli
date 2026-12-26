@@ -214,7 +214,7 @@ async function uploadMediaCommand(
  */
 async function deleteMedia(
   mediaIds: string[],
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -240,6 +240,9 @@ async function deleteMedia(
     spinner.start(`Deleting ${mediaIds.length} media file(s)...`);
     await api.deleteMedia(bucketSlug, mediaIds);
     spinner.succeed(`Deleted ${mediaIds.length} media file(s)`);
+    if (options.json) {
+      display.json({ deleted: true, ids: mediaIds });
+    }
   } catch (error) {
     spinner.fail('Failed to delete media');
     display.error((error as Error).message);
@@ -353,6 +356,9 @@ async function updateFolder(
     spinner.start('Updating media folder...');
     await apiUpdateMediaFolder(bucketSlug, folderSlug, data);
     spinner.succeed(`Updated media folder: ${chalk.cyan(folderSlug)}`);
+    if (options.json) {
+      display.json({ updated: true, slug: folderSlug, ...data });
+    }
   } catch (error) {
     spinner.fail('Failed to update media folder');
     display.error((error as Error).message);
@@ -365,7 +371,7 @@ async function updateFolder(
  */
 async function deleteFolder(
   folderSlug: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -384,6 +390,9 @@ async function deleteFolder(
     spinner.start('Deleting media folder...');
     await apiDeleteMediaFolder(bucketSlug, folderSlug);
     spinner.succeed(`Deleted media folder: ${chalk.cyan(folderSlug)}`);
+    if (options.json) {
+      display.json({ deleted: true, slug: folderSlug });
+    }
   } catch (error) {
     spinner.fail('Failed to delete media folder');
     display.error((error as Error).message);
@@ -396,7 +405,7 @@ async function deleteFolder(
  */
 async function moveToFolder(
   ids: string[],
-  options: { folder?: string }
+  options: { folder?: string; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -416,6 +425,9 @@ async function moveToFolder(
     spinner.start(`Moving ${ids.length} file(s) to folder "${folder}"...`);
     await apiAddMediaToFolder(bucketSlug, ids, folder);
     spinner.succeed(`Moved ${ids.length} file(s) to folder: ${chalk.cyan(folder)}`);
+    if (options.json) {
+      display.json({ moved: true, ids, folder });
+    }
   } catch (error) {
     spinner.fail('Failed to move media to folder');
     display.error((error as Error).message);
@@ -426,7 +438,10 @@ async function moveToFolder(
 /**
  * Remove media files from their folder
  */
-async function removeFromFolder(ids: string[]): Promise<void> {
+async function removeFromFolder(
+  ids: string[],
+  options: { json?: boolean } = {},
+): Promise<void> {
   const bucketSlug = requireBucket();
 
   if (ids.length === 0) {
@@ -438,6 +453,9 @@ async function removeFromFolder(ids: string[]): Promise<void> {
     spinner.start(`Removing ${ids.length} file(s) from folder...`);
     await apiRemoveMediaFromFolder(bucketSlug, ids);
     spinner.succeed(`Removed ${ids.length} file(s) from folder`);
+    if (options.json) {
+      display.json({ removed: true, ids });
+    }
   } catch (error) {
     spinner.fail('Failed to remove media from folder');
     display.error((error as Error).message);
@@ -483,17 +501,20 @@ export function createMediaCommands(program: Command): void {
     .alias('rm')
     .description('Delete media files')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteMedia);
 
   mediaCmd
     .command('move <ids...>')
     .description('Move media files into a folder')
     .requiredOption('-f, --folder <folder>', 'Target folder slug')
+    .option('--json', 'Output as JSON')
     .action(moveToFolder);
 
   mediaCmd
     .command('unfolder <ids...>')
     .description('Remove media files from their folder')
+    .option('--json', 'Output as JSON')
     .action(removeFromFolder);
 
   // Folder subcommands
@@ -533,6 +554,7 @@ export function createMediaCommands(program: Command): void {
     .alias('rm')
     .description('Delete a media folder')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteFolder);
 }
 

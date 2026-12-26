@@ -260,7 +260,7 @@ function displayAgentInfo(): void {
 /**
  * Whoami command - show current user info
  */
-async function whoami(): Promise<void> {
+async function whoami(options: { json?: boolean } = {}): Promise<void> {
   const authType = getAuthType();
   const creds = getCredentials();
   const hasAgentSlot = Boolean(creds.agent?.agentKey);
@@ -279,6 +279,22 @@ async function whoami(): Promise<void> {
     display.error('Not authenticated');
     display.info(`Run ${chalk.cyan('cosmic login')} to authenticate`);
     process.exit(1);
+  }
+
+  if (options.json) {
+    const user = getCurrentUser();
+    display.json({
+      auth_type: authType,
+      email: user?.email ?? creds.user?.email ?? null,
+      context: formatContext(),
+      agent: creds.agent?.agentKey
+        ? {
+            bucket: creds.agent.bucketSlug ?? null,
+            auth_type: creds.agent.authType ?? null,
+          }
+        : null,
+    });
+    return;
   }
 
   if (isAgentJwtSession) {
@@ -456,6 +472,7 @@ export function createAuthCommands(program: Command): void {
   program
     .command('whoami')
     .description('Show current user information')
+    .option('--json', 'Output as JSON')
     .action(whoami);
 }
 

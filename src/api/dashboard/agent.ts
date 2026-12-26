@@ -57,6 +57,7 @@ export interface AgentVerifyResponse {
    * Optional so the CLI keeps working against an older API. */
   dashboard_url?: string;
   dashboard_url_expires_at?: string;
+  next_step?: string;
 }
 
 export interface AgentStatusResponse {

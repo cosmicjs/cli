@@ -314,6 +314,7 @@ async function agentVerifyCommand(
           dashboard_url: result.dashboard_url,
           dashboard_url_expires_at: result.dashboard_url_expires_at,
         }),
+        ...(result.next_step && { next_step: result.next_step }),
       });
       return;
     }
@@ -425,7 +426,7 @@ async function agentStatusCommand(options: JsonOption = {}): Promise<void> {
   }
 }
 
-async function agentUseCommand(): Promise<void> {
+async function agentUseCommand(options: JsonOption = {}): Promise<void> {
   const creds = getCredentials();
   if (!creds.agent?.agentKey) {
     display.error(
@@ -497,6 +498,16 @@ async function agentUseCommand(): Promise<void> {
     clearSDKClient();
   }
 
+  if (options.json) {
+    display.json({
+      bucket: agent.bucketSlug,
+      auth_type: authType,
+      context: formatContext(),
+      session_ended: sessionEnded,
+    });
+    return;
+  }
+
   display.success(`Switched to ${chalk.cyan(agent.bucketSlug)} bucket.`);
   display.keyValue('Context', formatContext());
   display.newline();
@@ -520,7 +531,7 @@ async function agentUseCommand(): Promise<void> {
   }
 }
 
-async function agentKeysCommand(): Promise<void> {
+async function agentKeysCommand(options: JsonOption = {}): Promise<void> {
   const creds = getCredentials();
   if (!creds.agent?.agentKey) {
     display.error(
@@ -530,6 +541,15 @@ async function agentKeysCommand(): Promise<void> {
   }
 
   const agent = creds.agent;
+  if (options.json) {
+    display.json({
+      bucket: agent.bucketSlug ?? null,
+      read_key: agent.readKey ?? null,
+      write_key: agent.writeKey ?? null,
+      agent_key: agent.agentKey,
+    });
+    return;
+  }
   display.header('Agent Bucket Keys');
   display.keyValue('Bucket', agent.bucketSlug ?? chalk.dim('(none)'));
   display.keyValue('Read key', agent.readKey ?? chalk.dim('(none)'));
@@ -572,11 +592,13 @@ export function createAgentCommands(program: Command): void {
     .description(
       'Switch the active CLI context to the bucket created by the most recent agent-signup.',
     )
+    .option('--json', 'Output as JSON')
     .action(agentUseCommand);
 
   program
     .command('agent-keys')
     .description('Show the full bucket keys stored from the most recent agent-signup.')
+    .option('--json', 'Output as JSON')
     .action(agentKeysCommand);
 }
 

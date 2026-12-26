@@ -353,7 +353,7 @@ async function redeployRepository(
 async function cancelDeployment(
   repositoryId: string,
   deploymentId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -375,6 +375,9 @@ async function cancelDeployment(
 
     if (result.success) {
       spinner.succeed('Deployment cancelled');
+      if (options.json) {
+        display.json({ cancelled: true, id: deploymentId });
+      }
     } else {
       spinner.fail(result.message || 'Failed to cancel deployment');
     }
@@ -457,6 +460,7 @@ export function createDeployCommands(program: Command): void {
     .command('cancel <repositoryId> <deploymentId>')
     .description('Cancel an in-progress deployment')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(cancelDeployment);
 
   // Default action shows help

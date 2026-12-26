@@ -237,7 +237,7 @@ async function updateWebhook(
  */
 async function deleteWebhook(
   webhookId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   const bucketSlug = requireBucket();
 
@@ -256,6 +256,9 @@ async function deleteWebhook(
     spinner.start('Deleting webhook...');
     await apiDeleteWebhook(bucketSlug, webhookId);
     spinner.succeed('Deleted webhook');
+    if (options.json) {
+      display.json({ deleted: true, id: webhookId });
+    }
   } catch (error) {
     spinner.fail('Failed to delete webhook');
     display.error((error as Error).message);
@@ -319,6 +322,7 @@ export function createWebhooksCommands(program: Command): void {
     .alias('rm')
     .description('Delete a webhook')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(deleteWebhook);
 }
 

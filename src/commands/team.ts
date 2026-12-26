@@ -145,7 +145,7 @@ async function updateTeamMemberCmd(
  */
 async function removeTeamMember(
   userId: string,
-  options: { force?: boolean }
+  options: { force?: boolean; json?: boolean }
 ): Promise<void> {
   requireAuth();
   const projectId = requireProject();
@@ -165,6 +165,9 @@ async function removeTeamMember(
     spinner.start('Removing team member...');
     await removeProjectTeamMember(projectId, userId);
     spinner.succeed('Removed team member');
+    if (options.json) {
+      display.json({ removed: true, user_id: userId });
+    }
   } catch (error) {
     spinner.fail('Failed to remove team member');
     display.error((error as Error).message);
@@ -223,6 +226,7 @@ export function createTeamCommands(program: Command): void {
     .alias('rm')
     .description('Remove a team member')
     .option('-f, --force', 'Skip confirmation')
+    .option('--json', 'Output as JSON')
     .action(removeTeamMember);
 }
 
