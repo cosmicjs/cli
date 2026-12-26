@@ -94,7 +94,7 @@ function printHelp(): void {
   console.log(chalk.cyan('  Content'));
   console.log('    objects list           List objects');
   console.log('    objects get <id>       Get object details');
-  console.log('    objects types          List object types');
+  console.log('    types list             List object types');
   console.log('    media list             List media files');
   console.log();
   console.log(chalk.cyan('  AI'));

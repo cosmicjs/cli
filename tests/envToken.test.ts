@@ -1,6 +1,6 @@
 /**
  * Unit tests for telling a project token in COSMIC_TOKEN apart from a
- * Personal Access Token. No network or login needed.
+ * Account Token. No network or login needed.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -51,7 +51,7 @@ describe('resolveEnvTokenKind', () => {
     expect(process.env.COSMIC_PROJECT_TOKEN).toBe('cos_project');
   });
 
-  it('leaves a Personal Access Token alone', async () => {
+  it('leaves an Account Token alone', async () => {
     process.env.COSMIC_TOKEN = 'cos_personal';
     vi.stubGlobal('fetch', respondWith(200));
     await resolveEnvTokenKind();

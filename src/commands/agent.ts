@@ -565,7 +565,7 @@ export function createAgentCommands(program: Command): void {
   program
     .command('agent-signup')
     .description(
-      'Provision a new Cosmic project + bucket tied to a human email (no prior login needed).',
+      'Sign up as an agent: create a project for a human email, with no prior login.',
     )
     .option('-e, --email <email>', "Human's email address")
     .option('-p, --project <name>', 'Project name')

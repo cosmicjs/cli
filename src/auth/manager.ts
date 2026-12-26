@@ -37,7 +37,7 @@ const getCommonHeaders = (): Record<string, string> => ({
 });
 
 /**
- * Personal Access Tokens and project tokens share the `cos_` prefix, and the
+ * Account Tokens and project tokens share the `cos_` prefix, and the
  * SDKs and MCP server read a project token from COSMIC_TOKEN. When COSMIC_TOKEN
  * holds a `cos_` token and COSMIC_PROJECT_TOKEN is unset, ask the dashboard
  * API which kind it is: it answers a project token with 403. A project token
@@ -216,14 +216,14 @@ export function authenticateWithBucketKeys(
 }
 
 /**
- * Authenticate with a Personal Access Token (cos_ prefix).
+ * Authenticate with an Account Token (cos_ prefix).
  * Validates the token against the API, stores it, and fetches user info.
  */
 export async function authenticateWithToken(
   token: string
 ): Promise<{ user: CosmicUser; accessToken: string }> {
   if (!token.startsWith('cos_')) {
-    throw new Error('Invalid token format. Personal Access Tokens start with cos_');
+    throw new Error('Invalid token format. Account Tokens start with cos_');
   }
 
   const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
@@ -311,7 +311,7 @@ export function logout(): void {
 }
 
 /**
- * Check if the current auth is user-based (JWT), token-based (PAT), bucket-key
+ * Check if the current auth is user-based (JWT), token-based (account token), bucket-key
  * based, or agent-signup based.
  */
 export function getAuthType(): 'user' | 'token' | 'bucket' | 'project' | 'agent' | 'none' {

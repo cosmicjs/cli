@@ -11,6 +11,7 @@ import * as spinner from '../utils/spinner.js';
 import * as prompts from '../utils/prompts.js';
 import { getSDKClient, hasSDKClient } from '../api/sdk.js';
 import * as api from '../api/dashboard.js';
+import { warnDeprecated } from '../utils/deprecated.js';
 
 /**
  * Generate a slug from a title
@@ -590,6 +591,7 @@ async function unpublishObjects(
  * List object types
  */
 async function listObjectTypes(options: { json?: boolean }): Promise<void> {
+  warnDeprecated('cosmic objects types', 'cosmic types list');
   const bucketSlug = requireBucket();
 
   try {
@@ -722,7 +724,7 @@ export function createObjectsCommands(program: Command): void {
     .action(unpublishObjects);
 
   objectsCmd
-    .command('types')
+    .command('types', { hidden: true })
     .description('List object types')
     .option('--json', 'Output as JSON')
     .action(listObjectTypes);

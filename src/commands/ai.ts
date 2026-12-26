@@ -11,6 +11,7 @@ import * as display from '../utils/display.js';
 import * as spinner from '../utils/spinner.js';
 import { getSDKClient } from '../api/sdk.js';
 import { isAITokenLimitError, showAITokenUpgradePrompt } from '../utils/aiErrors.js';
+import { warnDeprecated } from '../utils/deprecated.js';
 
 /**
  * Generate text using the Cosmic SDK with streaming output
@@ -21,6 +22,7 @@ async function generateText(
     model?: string;
     maxTokens?: string;
     temperature?: string;
+    system?: string;
     json?: boolean;
   }
 ): Promise<void> {
@@ -33,11 +35,12 @@ async function generateText(
   }
 
   const model = options.model || getDefaultModel();
+  const fullPrompt = options.system ? `${options.system}\n\n${prompt}` : prompt;
 
   try {
     // Use SDK streaming for real-time output
     const stream = await sdk.ai.stream({
-      prompt,
+      prompt: fullPrompt,
       model,
       max_tokens: options.maxTokens ? parseInt(options.maxTokens, 10) : 4096,
     });
@@ -287,6 +290,7 @@ async function chat(
     json?: boolean;
   }
 ): Promise<void> {
+  warnDeprecated('cosmic ai chat', 'cosmic ai generate --system');
   requireBucket(); // Ensure bucket is configured
 
   const sdk = getSDKClient();
@@ -415,6 +419,7 @@ export function createAICommands(program: Command): void {
     .option('-m, --model <model>', 'AI model to use')
     .option('--max-tokens <number>', 'Maximum tokens to generate')
     .option('--temperature <number>', 'Temperature (0-2)')
+    .option('-s, --system <prompt>', 'System prompt, prepended to the request')
     .option('--json', 'Output as JSON')
     .action(generateText);
 
@@ -439,7 +444,7 @@ export function createAICommands(program: Command): void {
     .action(generateAudio);
 
   aiCmd
-    .command('chat <message>')
+    .command('chat <message>', { hidden: true })
     .description('Send a message to AI')
     .option('-m, --model <model>', 'AI model to use')
     .option('-s, --system <prompt>', 'System prompt')

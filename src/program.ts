@@ -30,6 +30,7 @@ import { isAuthenticated } from './config/store.js';
 import { formatContext, getContextInfo } from './config/context.js';
 import { getCurrentUser, getAuthType } from './auth/manager.js';
 import { CLI_VERSION } from './version.js';
+import { warnDeprecated } from './utils/deprecated.js';
 
 export function createProgram(): Command {
   const program = new Command();
@@ -68,7 +69,7 @@ export function createProgram(): Command {
   createShellCommand(program);
 
   // Add chat command (interactive mode)
-  program
+  const chatCmd = program
     .command('chat')
     .description('Start interactive AI chat (defaults to ask mode - read-only questions)')
     .option('-m, --model <model>', 'AI model to use')
@@ -87,6 +88,11 @@ export function createProgram(): Command {
     )
     .option('--objects-depth <n>', 'Object depth for nested metafields (default: 1)')
     .action(async (options) => {
+      if (options.content) warnDeprecated('cosmic chat --content', 'cosmic content');
+      if (options.build) warnDeprecated('cosmic chat --build', 'cosmic build');
+      if (options.automate) warnDeprecated('cosmic chat --automate', 'cosmic automate');
+      if (options.repo) warnDeprecated('cosmic chat --repo', 'cosmic update');
+
       let initialPrompt = options.prompt;
 
       // If --build flag is used, set a helpful initial prompt
@@ -131,6 +137,10 @@ export function createProgram(): Command {
         context: Object.keys(context).length > 0 ? context : undefined,
       });
     });
+
+  for (const flag of ['--content', '--build', '--automate', '--repo']) {
+    chatCmd.options.find((option) => option.long === flag)?.hideHelp();
+  }
 
   // Add content command (shortcut to chat --content)
   program

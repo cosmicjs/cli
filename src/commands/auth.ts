@@ -142,7 +142,7 @@ async function login(options: {
     try {
       spinner.start('Authenticating with token...');
       const result = await authenticateWithToken(options.token);
-      spinner.succeed(`Logged in as ${chalk.cyan(result.user.email)} (Personal Access Token)`);
+      spinner.succeed(`Logged in as ${chalk.cyan(result.user.email)} (Account Token)`);
 
       display.newline();
       display.info(
@@ -314,9 +314,9 @@ async function whoami(options: { json?: boolean } = {}): Promise<void> {
   if (authType === 'token') {
     const user = getCurrentUser();
     if (user) {
-      display.info(`Authenticated with Personal Access Token as ${chalk.cyan(user.email)}`);
+      display.info(`Authenticated with Account Token as ${chalk.cyan(user.email)}`);
     } else {
-      display.info('Authenticated with Personal Access Token');
+      display.info('Authenticated with Account Token');
     }
     if (process.env.COSMIC_TOKEN) {
       display.info(chalk.dim('(via COSMIC_TOKEN environment variable)'));
@@ -456,7 +456,7 @@ export function createAuthCommands(program: Command): void {
     .description('Authenticate with Cosmic')
     .option('-e, --email <email>', 'Email address')
     .option('-p, --password <password>', 'Password')
-    .option('-t, --token <token>', 'Personal Access Token (cos_...)')
+    .option('-t, --token <token>', 'Account Token (cos_...)')
     .option(
       '--project-token <token>',
       'Project API token (cos_...) for content commands, limited to its scopes'

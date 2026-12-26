@@ -48,6 +48,7 @@ import {
   tokenPackCharge,
   type PlanPrice,
 } from '../utils/charge.js';
+import { warnDeprecated } from '../utils/deprecated.js';
 
 /**
  * Require a project to be selected
@@ -408,6 +409,7 @@ async function subscribePlan(options: {
   priceId?: string;
   json?: boolean;
 }): Promise<void> {
+  warnDeprecated('cosmic billing plans subscribe', 'cosmic upgrade');
   requireAuth();
   const target = requireTarget({});
   const { json } = options;
@@ -1228,7 +1230,7 @@ export function createBillingCommands(program: Command): void {
     .action(listPlans);
 
   plansCmd
-    .command('subscribe')
+    .command('subscribe', { hidden: true })
     .alias('upgrade')
     .description('Subscribe to a plan')
     .option('--price-id <priceId>', 'Stripe price ID')

@@ -98,7 +98,7 @@ context               # Show current context
 ```bash
 objects list          # List objects
 objects get <id>      # Get object details
-objects types         # List object types
+types list            # List object types
 media list            # List media files
 ```
 
@@ -134,7 +134,7 @@ domains list          # List domains
 
 ## Global Options
 
-These options work with all commands:
+These options work on the root command. `--json` is on data and mutation commands. Interactive commands such as `chat`, `login`, and `use` do not take `--json`.
 
 | Option | Description |
 |--------|-------------|
@@ -149,7 +149,7 @@ These options work with all commands:
 | Variable | Description |
 |----------|-------------|
 | `COSMIC_DEBUG=1` | Enable debug output with detailed error information |
-| `COSMIC_TOKEN` | Personal Access Token for account commands, or a project API token, as the SDKs and MCP server read it. The CLI asks the API which kind it is once per token |
+| `COSMIC_TOKEN` | Account Token for account commands, or a project API token, as the SDKs and MCP server read it. The CLI asks the API which kind it is once per token |
 | `COSMIC_PROJECT_TOKEN` | Project API token for content commands. Takes priority over `COSMIC_TOKEN` |
 | `COSMIC_BUCKET_SLUG` | Bucket to use with `COSMIC_PROJECT_TOKEN` when no Bucket is selected |
 
@@ -159,13 +159,13 @@ These options work with all commands:
 
 ### `cosmic login`
 
-Login to your Cosmic account with email/password or a Personal Access Token.
+Login to your Cosmic account with email/password or an Account Token.
 
 ```bash
 # Interactive email/password login
 cosmic login
 
-# Login with a Personal Access Token
+# Login with an Account Token
 cosmic login --token cos_YOUR_TOKEN
 ```
 
@@ -175,7 +175,7 @@ cosmic login --token cos_YOUR_TOKEN
 |---|---|
 | `-e, --email <email>` | Email address |
 | `-p, --password <password>` | Password |
-| `-t, --token <token>` | Personal Access Token (cos_...) |
+| `-t, --token <token>` | Account Token (cos_...) |
 | `--project-token <token>` | Project API token (cos_...) for content commands, limited to its scopes |
 | `--bucket <slug>` | Bucket slug to use with `--project-token` |
 
@@ -291,6 +291,25 @@ List projects in current workspace.
 cosmic projects
 cosmic projects --json
 ```
+
+### `cosmic projects create`
+
+Create a project. Pass `--title` to skip the prompts.
+
+```bash
+cosmic projects create
+cosmic projects create --title "Recipe Blog" --json
+cosmic projects create --title "Recipe Blog" --prompt "A recipe blog with recipes, categories, and authors" --json
+```
+
+| Option | Description |
+|--------|-------------|
+| `--title <title>` | Project title |
+| `--description <description>` | Project description |
+| `--prompt <prompt>` | Content model description, saved on the project |
+| `--json` | Output as JSON |
+
+`--prompt` does not build the model. Use `cosmic types create`, or `cosmic content -p "..."`.
 
 ### `cosmic models`
 
@@ -452,12 +471,7 @@ cosmic objects publish <id>
 
 ### `cosmic objects types`
 
-List object types in current bucket.
-
-```bash
-cosmic objects types
-cosmic objects types --json
-```
+Deprecated. Use `cosmic types list`. The command still runs and prints that notice on stderr.
 
 ---
 
@@ -841,20 +855,7 @@ cosmic billing plans list --json
 
 #### `cosmic billing plans subscribe`
 
-Subscribe to a plan. Shows an interactive plan picker if no price ID is provided. Shows what is due today and what comes next, then asks before charging the card on file. See [Paying from scripts and agents](#paying-from-scripts-and-agents).
-
-```bash
-cosmic billing plans subscribe
-cosmic billing plans upgrade                 # Alias
-cosmic billing plans subscribe --price-id price_123abc
-cosmic billing plans subscribe --price-id price_123abc --json --yes
-```
-
-**Options:**
-| Option | Description |
-|--------|-------------|
-| `--price-id <priceId>` | Stripe price ID (skips interactive selection) |
-| `--json` | Output as JSON |
+Deprecated. Use `cosmic upgrade`, which can charge the card on file or return a payment link. The command still runs and prints that notice on stderr.
 
 #### `cosmic billing plans cancel`
 
@@ -944,7 +945,7 @@ cosmic billing addons cancel <addonId> --force
 
 With `--yes` and no `--link`, all three charge the card on file. If there is no usable card, or the token's billing permission is set to ask, they return a link instead.
 
-**With the card on file.** `plans subscribe` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
+**With the card on file.** `upgrade` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
 
 | Result | Exit code | JSON |
 |--------|-----------|------|
@@ -2003,10 +2004,11 @@ cosmic agents add --type repo                # Alias
 **Options:**
 | Option | Description |
 |--------|-------------|
-| `-t, --type <type>` | **Required.** Agent type: `content`, `repository` (or `code`/`repo`), `computer_use` |
+| `-t, --type <type>` | **Required.** Agent type: `team`, `content`, `repository` (or `code`/`repo`), `computer_use` |
 | `-n, --name <name>` | Agent name |
 | `-p, --prompt <prompt>` | Agent prompt/instructions |
-| `-m, --model <model>` | AI model (default: opus-4.5 for content/repo, haiku-4.5 for computer_use) |
+| `-m, --model <model>` | AI model (default: opus-5.6 for team/content/repo, haiku-5.5 for computer_use) |
+| `--capabilities <list>` | Team agent capabilities, comma-separated (default: `cms_read`) |
 | `-e, --emoji <emoji>` | Agent emoji |
 | `--repository-id <id>` | Repository ID (for repository type) |
 | `--base-branch <branch>` | Base branch (for repository type) |
@@ -2154,6 +2156,7 @@ cosmic ai gen "Your prompt"                  # Alias
 | `-m, --model <model>` | AI model to use |
 | `--max-tokens <n>` | Maximum tokens to generate |
 | `--temperature <n>` | Temperature (0-2) |
+| `-s, --system <prompt>` | System prompt, prepended to the request |
 | `--json` | Output as JSON |
 
 ### `cosmic ai image`
@@ -2193,19 +2196,7 @@ cosmic ai audio "text" --folder=audio           # Save to folder
 
 ### `cosmic ai chat`
 
-Send a single message to AI.
-
-```bash
-cosmic ai chat "Tell me about my content"
-cosmic ai chat "Explain this" --system "You are a helpful assistant"
-```
-
-**Options:**
-| Option | Description |
-|--------|-------------|
-| `-m, --model <model>` | AI model to use |
-| `-s, --system <prompt>` | System prompt |
-| `--json` | Output as JSON |
+Deprecated. Use `cosmic ai generate --system`. The command still runs and prints that notice on stderr.
 
 ---
 
@@ -2217,22 +2208,20 @@ Start interactive AI chat session.
 
 ```bash
 cosmic chat                    # Default ask mode (read-only)
-cosmic chat --content          # Content mode (can modify content)
-cosmic chat --build            # Build mode (generate apps)
-cosmic chat --repo             # Repository mode (code changes)
-cosmic chat --repo my-repo     # Repo mode with specific repo
-cosmic chat --automate         # Automation mode (create agents & workflows)
+cosmic content                 # Content mode (can modify content)
+cosmic build                   # Build mode (generate apps)
+cosmic update                  # Repository mode (code changes)
+cosmic update my-repo          # Repo mode with specific repo
+cosmic automate                # Automation mode (create agents & workflows)
 ```
+
+`chat --content`, `--build`, `--repo`, and `--automate` still work. Prefer the shortcut commands above.
 
 **Options:**
 | Option | Description |
 |--------|-------------|
 | `-m, --model <model>` | AI model to use |
 | `--ask` | Ask mode - read-only questions |
-| `-c, --content` | Content mode - create/update content |
-| `-b, --build` | Build mode - app development |
-| `-a, --automate` | Automation mode - create agents & workflows |
-| `-r, --repo [name]` | Repository mode - code changes |
 | `--branch <branch>` | Branch to use in repo mode |
 | `-p, --prompt <prompt>` | Start with initial prompt |
 | `-t, --types <types>` | Object type slugs to include (comma-separated) |
