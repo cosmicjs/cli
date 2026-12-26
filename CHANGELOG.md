@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.22.0
+
+### Minor Changes
+
+- 618272c: Make project creation and agent setup runnable from flags, hide duplicate commands, and shorten the README for agents.
+
 ## 1.21.0
 
 ### Minor Changes
