@@ -44,6 +44,45 @@ async function lookupWorkspaceId(workspaceSlug: string): Promise<string | undefi
 }
 
 /**
+ * Switch to a bucket by slug. With a login, the bucket's project is selected
+ * too, and its keys are fetched when none were passed.
+ */
+async function switchToBucket(slug: string, readKey?: string, writeKey?: string): Promise<void> {
+  const loggedIn = Boolean(getCredentials().accessToken || process.env.COSMIC_TOKEN);
+  let projectId = '';
+  let projectName = '';
+
+  if (loggedIn) {
+    try {
+      const bucket = (await api.getBucket(slug)) as unknown as {
+        project?: string;
+        api_access?: { read_key?: string; write_key?: string };
+      };
+      projectId = bucket.project ?? '';
+      if (!readKey) {
+        readKey = bucket.api_access?.read_key;
+        writeKey = writeKey ?? bucket.api_access?.write_key;
+      }
+      if (projectId) projectName = (await api.getProject(projectId).catch(() => undefined))?.title ?? '';
+    } catch (error) {
+      // With keys, the bucket may belong to an account this login cannot see
+      if (!readKey) throw error;
+    }
+  }
+
+  if (!readKey) {
+    throw new Error('Pass --read-key with --bucket, or run `cosmic login` first.');
+  }
+
+  clearBucketCredentials();
+  authenticateWithBucketKeys(slug, readKey, writeKey);
+  setContext('', projectName, slug, '', projectId);
+  clearConfigValue('currentObjectType');
+  clearSDKClient();
+  display.success(`Using bucket ${chalk.cyan(slug)}`);
+}
+
+/**
  * Use command - set working context
  */
 async function use(
@@ -57,11 +96,9 @@ async function use(
     default?: boolean;
   }
 ): Promise<void> {
-  // If bucket keys are provided, use bucket key auth
-  if (options.bucket && options.readKey) {
-    authenticateWithBucketKeys(options.bucket, options.readKey, options.writeKey);
-    setContext(undefined, undefined, options.bucket);
-    display.success(`Configured bucket key auth for ${chalk.cyan(options.bucket)}`);
+  // A bucket on its own, or with its keys
+  if (options.bucket && !options.workspace && !options.project && !contextString) {
+    await switchToBucket(options.bucket, options.readKey, options.writeKey);
     return;
   }
 

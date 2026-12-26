@@ -30,7 +30,7 @@ import {
   stripPathsFromMessage,
 } from './mediaAttachment.js';
 import * as spinner from '../utils/spinner.js';
-import { isAITokenLimitError, showAITokenUpgradePrompt } from '../utils/aiErrors.js';
+import { isAIPaymentError, showAIPaymentError } from '../utils/aiErrors.js';
 
 // Extracted modules
 import type { ChatOptions, ProcessMessageResponse } from './types.js';
@@ -46,6 +46,8 @@ import {
   extractAppMetadata,
 } from './parsing.js';
 import { pollDeploymentStatus } from './deployment.js';
+import { checkBuildRequirements, pickRepoName, resolveOutputDir, toRepoSlug, writeAppFiles } from './appBuild.js';
+import { isAssumeYes } from '../utils/prompts.js';
 import { installContentToCosmic } from './contentInstaller.js';
 import { fetchContextData, tryFetchBucketKeys, detectCosmicContentMention, offerContentGeneration } from './context.js';
 import { getSystemPrompt } from './prompts.js';
@@ -81,6 +83,9 @@ export async function startChat(options: ChatOptions): Promise<void> {
   // Set chat context from options
   state.chatContext = options.context || {};
 
+  state.build = options.build || {};
+  state.unattended = options.unattended || false;
+
   // Add global error handlers for debugging
   process.on('uncaughtException', (err) => {
     console.error(chalk.red(`\n[CRASH] Uncaught exception: ${err.message}`));
@@ -113,6 +118,20 @@ export async function startChat(options: ChatOptions): Promise<void> {
     if (!success) {
       display.error('Could not configure bucket keys.');
       display.info('Run `cosmic keys set` to configure bucket keys manually.');
+      process.exit(1);
+    }
+  }
+
+  if (state.isBuildMode && !state.isAskMode) {
+    try {
+      const note = await checkBuildRequirements(
+        state.build,
+        { unattended: state.unattended, approved: isAssumeYes() },
+        api
+      );
+      if (note) display.info(note);
+    } catch (error) {
+      display.error((error as Error).message);
       process.exit(1);
     }
   }
@@ -260,11 +279,11 @@ export async function startChat(options: ChatOptions): Promise<void> {
   });
 
   process.stdin.on('end', () => {
-    console.error(chalk.red('\n[DEBUG] stdin end event'));
+    if (process.env.COSMIC_DEBUG) console.error(chalk.red('\n[DEBUG] stdin end event'));
   });
 
   process.stdin.on('close', () => {
-    console.error(chalk.red('\n[DEBUG] stdin close event'));
+    if (process.env.COSMIC_DEBUG) console.error(chalk.red('\n[DEBUG] stdin close event'));
   });
 
   process.on('exit', (code) => {
@@ -329,8 +348,15 @@ export async function startChat(options: ChatOptions): Promise<void> {
         state.skipConfirmations = false;
       } catch (error) {
         state.skipConfirmations = false;
-        display.error((error as Error).message);
+        state.buildFailure = (error as Error).message;
+        // An unattended build prints its failure once, below
+        if (!state.unattended) display.error((error as Error).message);
       }
+    }
+
+    if (state.unattended) {
+      if (state.buildFailure) display.error(state.buildFailure);
+      process.exit(state.buildFailure === null ? 0 : 1);
     }
 
     while (true) {
@@ -548,6 +574,30 @@ Generate complete, realistic content that matches what the code expects.` }],
     console.error('Chat error:', error.message);
     process.exit(1);
   });
+}
+
+/**
+ * Add the content that came with a generated app, if the user wants it.
+ * Returns true when the user chose to exit.
+ */
+async function offerBuildContent(text: string, rl: readline.Interface): Promise<boolean> {
+  const content = extractContentFromResponse(text);
+  if (!content.hasAddContent || (content.objectTypes.length === 0 && content.demoObjects.length === 0)) {
+    return false;
+  }
+  if (state.unattended && !state.build.withContent) {
+    console.log(
+      chalk.dim(
+        `  The app came with ${content.objectTypes.length} Object type(s) and ${content.demoObjects.length} Object(s) that were not added. Use --with-content to add them.`
+      )
+    );
+    return false;
+  }
+  const { nextAction } = await installContentToCosmic(content, rl, {
+    approved: state.build.withContent,
+    askNext: !state.unattended,
+  });
+  return nextAction === 'exit';
 }
 
 /**
@@ -1691,8 +1741,10 @@ async function processMessage(
         console.log(chalk.dim(`    Full Error: ${JSON.stringify(err, Object.getOwnPropertyNames(err), 2)}`));
       }
 
-      if (isAITokenLimitError(err)) {
-        showAITokenUpgradePrompt(err, { model });
+      if (isAIPaymentError(err)) {
+        showAIPaymentError(err, { model });
+        // Already explained, so an unattended build only needs the exit code
+        state.buildFailure = '';
 
         state.conversationHistory.pop();
         return;
@@ -1833,20 +1885,46 @@ async function processMessage(
         }
         console.log();
 
+        const saveFiles = (): string => {
+          const dir = resolveOutputDir(state.build.output, state.build.repoName || appMetadata.appName!);
+          const count = writeAppFiles(buildFiles, dir);
+          console.log(chalk.green(`  ✓ Saved ${count} file(s) to ${dir}`));
+          return dir;
+        };
+        let savedTo = '';
+
         try {
-          const defaultName = appMetadata.appName;
+          if (state.build.output || state.build.repo === false) savedTo = saveFiles();
+        } catch (saveError) {
+          console.log(chalk.red(`  ✗ Could not save the files: ${(saveError as Error).message}`));
+          state.buildFailure = (saveError as Error).message;
+          if (state.build.repo === false) return false;
+        }
+
+        if (state.build.repo === false) {
+          state.buildFailure = null;
+          await offerBuildContent(response.text, rl);
+          state.conversationHistory.push({ role: 'assistant', content: response.text });
+          return false;
+        }
+
+        let repositoryCreated = false;
+
+        try {
+          const defaultName = appMetadata.appName!;
           let repoName = '';
+          let requestedName = state.build.repoName;
 
-          while (true) {
-            const repoNameInput = await state.sharedAskLine!(chalk.yellow(`  Repository name [${defaultName}]: `));
-            repoName = repoNameInput.trim() || defaultName;
+          if (state.unattended) {
+            repoName = requestedName ? toRepoSlug(requestedName) : await pickRepoName(defaultName, api);
+          }
 
-            const repoSlug = repoName
-              .toLowerCase()
-              .replace(/\s+/g, '-')
-              .replace(/[^a-z0-9-]/g, '-')
-              .replace(/-+/g, '-')
-              .replace(/^-|-$/g, '');
+          while (!repoName) {
+            const repoNameInput =
+              requestedName ?? (await state.sharedAskLine!(chalk.yellow(`  Repository name [${defaultName}]: `)));
+            requestedName = undefined;
+
+            const repoSlug = toRepoSlug(repoNameInput.trim() || defaultName);
 
             console.log(chalk.dim(`  Checking availability...`));
             try {
@@ -1873,19 +1951,24 @@ async function processMessage(
             }
           }
 
-          const privateInput = await state.sharedAskLine!(chalk.yellow(`  Private repository? [y/N]: `));
-          const isPrivate = privateInput.toLowerCase() === 'y';
+          const isPrivate =
+            state.build.private ??
+            (!state.unattended &&
+              (await state.sharedAskLine!(chalk.yellow(`  Private repository? [y/N]: `))).toLowerCase() === 'y');
 
-          const deployInput = await state.sharedAskLine!(chalk.yellow(`  Deploy to Vercel? [Y/n]: `));
-          const shouldDeploy = deployInput.toLowerCase() !== 'n';
+          // Commander sets deploy to true unless --no-deploy is given
+          const shouldDeploy =
+            state.build.deploy !== false &&
+            (state.unattended ||
+              (await state.sharedAskLine!(chalk.yellow(`  Deploy to Vercel? [Y/n]: `))).toLowerCase() !== 'n');
 
           console.log();
-          console.log(chalk.yellow(`  Creating repository and deploying...`));
+          console.log(chalk.yellow(shouldDeploy ? '  Creating repository and deploying...' : '  Creating repository...'));
 
           const result = await api.deployAIApp({
             platform: 'github',
             web_platform: shouldDeploy ? 'vercel' : undefined,
-            framework: appMetadata.framework,
+            framework: appMetadata.framework!,
             name: repoName,
             ai_response: response.text,
             message_id: response.messageId,
@@ -1896,6 +1979,8 @@ async function processMessage(
           console.log();
           if (result.success) {
             const repositoryUrl = result.data?.repositoryUrl || result.data?.repository_url;
+            repositoryCreated = true;
+            state.buildFailure = null;
             if (repositoryUrl) {
               console.log(chalk.green(`  ✓ Repository created: ${repositoryUrl}`));
               console.log(chalk.dim(`    Clone locally: git clone ${repositoryUrl}.git`));
@@ -1905,7 +1990,16 @@ async function processMessage(
               console.log(`[DEBUG] Deploy result: ${JSON.stringify(result.data, null, 2)}`);
             }
 
-            if (shouldDeploy) {
+            const deploySkipped = shouldDeploy && result.data?.platform_error;
+            if (deploySkipped) {
+              // The deploy never started, so there is nothing to wait for
+              state.buildFailure = `Not deployed: ${deploySkipped}`;
+              if (!state.unattended) console.log(chalk.yellow(`  ⚠ ${state.buildFailure}`));
+              if (result.data?.vercel_setup_url) {
+                console.log(chalk.dim(`    Set up Vercel's GitHub access: ${result.data.vercel_setup_url}`));
+              }
+              await offerBuildContent(response.text, rl);
+            } else if (shouldDeploy) {
               const vercelProjectId = result.data?.vercel_project_id || '';
               const repositoryId = result.data?.repository_id;
               if (verbose) {
@@ -1925,6 +2019,11 @@ async function processMessage(
 
               while (!currentDeployResult.success && currentDeployResult.logs && currentDeployResult.logs.length > 0 && repositoryUrl) {
                 console.log();
+                if (state.unattended) {
+                  // A fix uses more AI tokens, which the build did not ask for
+                  console.log(chalk.dim(`  Fix it with: cosmic update ${repoNameFromUrl} -p "Fix the build error"`));
+                  break;
+                }
                 console.log(chalk.yellow('  Would you like AI to analyze the logs and fix the build error?'));
                 const fixInput = await state.sharedAskLine!(chalk.yellow('  Fix with AI? [Y/n]: '));
                 const fixWithAI = fixInput.toLowerCase() !== 'n';
@@ -2012,6 +2111,10 @@ async function processMessage(
                 }
               }
 
+              if (!currentDeployResult.success) {
+                state.buildFailure = `The repository was created, but the deploy did not finish: ${currentDeployResult.error || 'unknown error'}`;
+              }
+
               if (currentDeployResult.success && repositoryUrl) {
                 state.isBuildMode = false;
                 state.isRepoMode = true;
@@ -2028,14 +2131,10 @@ async function processMessage(
               }
 
               // Check if AI response contains content to add (build mode)
-              const extractedContent = extractContentFromResponse(response.text);
-              if (extractedContent.hasAddContent && (extractedContent.objectTypes.length > 0 || extractedContent.demoObjects.length > 0)) {
-                const contentResult = await installContentToCosmic(extractedContent, rl);
-                if (contentResult.nextAction === 'exit') {
-                  console.log(chalk.dim('  Goodbye!'));
-                  rl.close();
-                  return;
-                }
+              if (await offerBuildContent(response.text, rl)) {
+                console.log(chalk.dim('  Goodbye!'));
+                rl.close();
+                return false;
               }
             } else {
               console.log();
@@ -2048,22 +2147,29 @@ async function processMessage(
                 console.log();
               }
 
-              const extractedContent = extractContentFromResponse(response.text);
-              if (extractedContent.hasAddContent && (extractedContent.objectTypes.length > 0 || extractedContent.demoObjects.length > 0)) {
-                const contentResult = await installContentToCosmic(extractedContent, rl);
-                if (contentResult.nextAction === 'exit') {
-                  console.log(chalk.dim('  Goodbye!'));
-                  rl.close();
-                  return;
-                }
+              if (await offerBuildContent(response.text, rl)) {
+                console.log(chalk.dim('  Goodbye!'));
+                rl.close();
+                return false;
               }
             }
           } else {
-            console.log(chalk.red(`  ✗ Deployment failed: ${result.error || 'Unknown error'}`));
-            console.log();
+            throw new Error(
+              (result.message || result.error || 'Unknown error') +
+                (result.setupUrl ? ` Set it up at: ${result.setupUrl}` : '')
+            );
           }
         } catch (deployError) {
-          console.log(chalk.red(`  ✗ Deployment error: ${(deployError as Error).message}`));
+          const message = (deployError as Error).message;
+          state.buildFailure = `${repositoryCreated ? 'Deployment' : 'Repository'} error: ${message}`;
+          if (!state.unattended) console.log(chalk.red(`  ✗ ${state.buildFailure}`));
+          if (!repositoryCreated && !savedTo) {
+            try {
+              saveFiles();
+            } catch (saveError) {
+              console.log(chalk.red(`  ✗ Could not save the files: ${(saveError as Error).message}`));
+            }
+          }
           console.log();
         }
       }

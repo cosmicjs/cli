@@ -254,6 +254,9 @@ cosmic use <workspace-slug>
 cosmic use -
 cosmic use --default
 
+# Switch to a bucket and its project (needs a login)
+cosmic use --bucket=<slug>
+
 # With bucket keys (no login required)
 cosmic use --bucket=<slug> --read-key=<key> --write-key=<key>
 ```
@@ -412,6 +415,7 @@ cosmic objects create --type=posts --title="My Post"
 | `--status <status>` | Status (`published`, `draft`) |
 | `--content <content>` | Content/body text |
 | `--metadata <json>` | Metadata as JSON string |
+| `--trigger-webhook` | Send this change to matching webhooks |
 | `--json` | Output as JSON |
 
 ### `cosmic objects update`
@@ -431,6 +435,7 @@ cosmic objects update <id> --metadata='{"key":"value"}'
 | `--status <status>` | New status |
 | `--content <content>` | New content |
 | `--metadata <json>` | New metadata (JSON) |
+| `--trigger-webhook` | Send this change to matching webhooks |
 | `--json` | Output as JSON |
 
 ### `cosmic objects save-draft`
@@ -1848,7 +1853,7 @@ cosmic wf list                               # Short alias
 | Option | Description |
 |--------|-------------|
 | `-s, --status <status>` | Filter by status (`active`, `draft`, `paused`) |
-| `--schedule-type <type>` | Filter by schedule type (`manual`, `cron`, `event_triggered`) |
+| `--schedule-type <type>` | Filter by schedule type (`manual`, `scheduled`, `event`) |
 | `-l, --limit <n>` | Limit results |
 | `--json` | Output as JSON |
 
@@ -1863,7 +1868,7 @@ cosmic workflows get <id> --json
 
 ### `cosmic workflows create`
 
-Create a new workflow with an initial agent step.
+Create a new workflow. Every step runs a team agent, so create one first with `cosmic agents create --type team`.
 
 ```bash
 cosmic workflows create
@@ -1876,8 +1881,8 @@ cosmic workflows add                         # Alias
 |--------|-------------|
 | `-n, --name <name>` | Workflow name |
 | `-d, --description <desc>` | Description |
-| `-a, --agent <agentId>` | Initial agent ID for first step |
-| `--schedule-type <type>` | Schedule type (`manual`, `cron`, `event_triggered`) |
+| `-a, --agent <agentId>` | Team agent ID for the first step |
+| `--schedule-type <type>` | Schedule type (`manual`, `scheduled`, `event`) |
 | `--status <status>` | Initial status (`draft`, `active`, `paused`) |
 | `--json` | Output as JSON |
 
@@ -1893,7 +1898,7 @@ cosmic workflows add-step <workflowId> --agent <agentId>
 **Options:**
 | Option | Description |
 |--------|-------------|
-| `-a, --agent <agentId>` | Agent ID to add |
+| `-a, --agent <agentId>` | Team agent ID to add |
 | `--json` | Output as JSON |
 
 ### `cosmic workflows remove-step`
@@ -2275,7 +2280,17 @@ cosmic build                                 # Start build chat
 cosmic build -p "A blog with dark mode"      # With description
 cosmic build --types posts                   # Include content context
 cosmic build --ask                           # Ask without generating
+
+# No prompts: create the repository, deploy, and exit
+cosmic build -p "A recipe blog" --repo-name recipe-blog --yes
+
+# Only save the files locally
+cosmic build -p "A recipe blog" --no-repo --output ./recipe-blog
 ```
+
+With `--prompt` and `--yes`, or without a terminal, `build` asks nothing. It exits 0 when the app is ready and 1 when a step failed. Without a terminal, creating a repository needs `--yes`. If the repository cannot be created, the files are saved in a new folder.
+
+Without a connected GitHub account, the repository is public under Cosmic's GitHub organization. Connect yours at https://app.cosmicjs.com/auth/github.
 
 **Options:**
 | Option | Description |
@@ -2285,6 +2300,12 @@ cosmic build --ask                           # Ask without generating
 | `-a, --ask` | Ask mode (questions only) |
 | `-t, --types <types>` | Object types to include |
 | `-l, --links <urls>` | External URLs to include |
+| `--repo-name <name>` | Repository name (default: from the app name) |
+| `--private` | Create a private repository (needs a connected GitHub account) |
+| `--no-deploy` | Create the repository without deploying |
+| `--no-repo` | Only save the generated files locally |
+| `-o, --output <dir>` | Save the generated files in this folder |
+| `--with-content` | Add the generated content to the bucket without asking |
 | `--objects-limit <n>` | Max objects per type |
 | `--objects-depth <n>` | Nested metafield depth |
 

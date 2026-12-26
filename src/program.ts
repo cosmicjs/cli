@@ -24,7 +24,7 @@ import { createBillingCommands } from './commands/billing.js';
 import { createShellCommand } from './commands/shell.js';
 import { createTokenCommands } from './commands/token.js';
 import { createApiCommands } from './commands/api.js';
-import { setAssumeYes } from './utils/prompts.js';
+import { isAssumeYes, setAssumeYes } from './utils/prompts.js';
 import { startChat } from './chat/repl.js';
 import { isAuthenticated } from './config/store.js';
 import { formatContext, getContextInfo } from './config/context.js';
@@ -191,6 +191,12 @@ export function createProgram(): Command {
     .option('-a, --ask', 'Ask mode - questions about the app without generating code')
     .option('-t, --types <types>', 'Object type slugs to include as context (comma-separated)')
     .option('-l, --links <urls>', 'External URLs to include as context (comma-separated)')
+    .option('--repo-name <name>', 'Repository name (default: taken from the app name)')
+    .option('--private', 'Create a private repository (needs a connected GitHub account)')
+    .option('--no-deploy', 'Create the repository without deploying it to Vercel')
+    .option('--no-repo', 'Only save the generated files locally')
+    .option('-o, --output <dir>', 'Save the generated files in this folder')
+    .option('--with-content', 'Add the generated content to the bucket without asking')
     .option('--objects-limit <n>', 'Max objects per type for context (default: 100)')
     .option('--objects-depth <n>', 'Object depth for nested metafields (default: 1)')
     .action(async (options) => {
@@ -228,6 +234,16 @@ export function createProgram(): Command {
         buildMode: true,
         askMode: isAskMode,
         context: Object.keys(context).length > 0 ? context : undefined,
+        build: {
+          repo: options.repo,
+          repoName: options.repoName,
+          private: options.private,
+          deploy: options.deploy,
+          output: options.output,
+          withContent: options.withContent,
+        },
+        // With a prompt there is nothing left to ask once it is approved
+        unattended: Boolean(options.prompt) && !isAskMode && (isAssumeYes() || !process.stdin.isTTY),
       });
     });
 

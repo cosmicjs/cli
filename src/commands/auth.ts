@@ -12,6 +12,7 @@ import {
   authenticateWithPassword,
   authenticateWithToken,
   authenticateWithBucketKeys,
+  clearOtherAccountState,
   logout as authLogout,
   getCurrentUser,
   getAuthType,
@@ -137,11 +138,14 @@ async function login(options: {
     return;
   }
 
+  const previousEmail = getCurrentUser()?.email;
+
   // Token-based login
   if (options.token) {
     try {
       spinner.start('Authenticating with token...');
       const result = await authenticateWithToken(options.token);
+      clearOtherAccountState(previousEmail);
       spinner.succeed(`Logged in as ${chalk.cyan(result.user.email)} (Account Token)`);
 
       display.newline();
@@ -157,18 +161,18 @@ async function login(options: {
   }
 
   // Check if already logged in
-  if (isAuthenticated()) {
+  // Passing both credentials already answers whether to log in again
+  if (isAuthenticated() && !(options.email && options.password)) {
     const user = getCurrentUser();
     if (user) {
       display.warning(`Already logged in as ${user.email}`);
       const shouldLogout = await prompts.offer({
-        message: 'Do you want to log out and log in with a different account?',
+        message: 'Log in again, or with a different account?',
         initial: true,
       });
       if (!shouldLogout) {
         return;
       }
-      authLogout();
     }
   }
 
@@ -205,6 +209,7 @@ async function login(options: {
       spinner.start('Verifying 2FA...');
       result = await authenticateWithPassword(email, password, otp);
     }
+    clearOtherAccountState(previousEmail);
 
     spinner.succeed(`Logged in as ${chalk.cyan(result.user.email)}`);
 

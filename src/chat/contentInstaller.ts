@@ -23,7 +23,8 @@ import { uploadUnsplashImage, processMetafieldImages } from './images.js';
  */
 export async function installContentToCosmic(
   extractedContent: ExtractedContent,
-  rl: import('readline').Interface
+  rl: import('readline').Interface,
+  { approved = false, askNext = true }: { approved?: boolean; askNext?: boolean } = {}
 ): Promise<{ added: boolean; nextAction: 'build' | 'content' | 'exit' | null }> {
 
   const { objectTypes, demoObjects } = extractedContent;
@@ -51,7 +52,7 @@ export async function installContentToCosmic(
   console.log();
 
   // Prompt user (default to yes on Enter)
-  const answer = await new Promise<string>((resolve) => {
+  const answer = approved ? 'y' : await new Promise<string>((resolve) => {
     rl.question(chalk.yellow('  Would you like to add this content to Cosmic? (Y/n) '), resolve);
   });
 
@@ -458,7 +459,7 @@ export async function installContentToCosmic(
     }
 
     // Show next steps prompt if content was added
-    if (typesAdded > 0 || objectsAdded > 0) {
+    if (askNext && (typesAdded > 0 || objectsAdded > 0)) {
       console.log();
 
       const nextAction = await select<'build' | 'content' | 'exit'>({

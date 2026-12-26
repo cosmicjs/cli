@@ -30,6 +30,16 @@ export interface ChatContext {
   links?: string[];              // External URLs to crawl for context
 }
 
+/** Answers to the questions an app build asks */
+export interface BuildOptions {
+  repo?: boolean;          // false: only save the files locally
+  repoName?: string;       // Repository name
+  private?: boolean;       // Create a private repository
+  deploy?: boolean;        // false: create the repository without deploying
+  output?: string;         // Folder to save the generated files in
+  withContent?: boolean;   // Add the generated content to the bucket
+}
+
 export interface ChatOptions {
   model?: string;
   initialPrompt?: string;  // Pre-loaded prompt to start the conversation
@@ -41,6 +51,8 @@ export interface ChatOptions {
   repoBranch?: string;     // Branch to use in repo mode
   askMode?: boolean;       // Whether to run in ask/read-only mode (default: true)
   context?: ChatContext;   // Structured context (object types, links, etc.)
+  build?: BuildOptions;    // Build answers given as flags
+  unattended?: boolean;    // Ask nothing, and exit when the initial prompt is done
 }
 
 /**

@@ -246,8 +246,12 @@ export interface DeployAIAppResponse {
     vercel_project_id?: string;
     production_url?: string;
     repository_id?: string;
+    /** Set when the repository was created but the deploy did not start */
+    platform_error?: string;
+    vercel_setup_url?: string;
   };
   error?: string;
+  message?: string;
   setupUrl?: string;
 }
 
@@ -257,6 +261,15 @@ export async function deployAIApp(data: DeployAIAppData): Promise<DeployAIAppRes
     config: { timeout: 120000 }, // 2 minutes — repo creation + Vercel deploy can take a while
   });
   return response;
+}
+
+export interface GithubConnection {
+  connected: boolean;
+  github_info?: { login?: string } | null;
+}
+
+export async function getGithubConnection(): Promise<GithubConnection> {
+  return get<GithubConnection>('/users/github/connection');
 }
 
 export interface RepoAvailabilityResponse {

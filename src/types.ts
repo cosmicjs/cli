@@ -266,10 +266,22 @@ export interface EventTriggerConfig {
 }
 
 export interface WorkflowStep {
-  agent_type: 'content' | 'repository' | 'computer_use';
-  agent_name: string;
+  step_number?: number;
+  type?: string;
+  name?: string;
+  /** New steps are always 'team'. The others are on workflows created earlier. */
+  agent_type: 'team' | 'content' | 'repository' | 'computer_use';
+  config?: {
+    /** ID of the team agent to run */
+    agent_id?: string;
+    emoji?: string;
+    prompt?: string;
+    [key: string]: unknown;
+  };
+  wait_for_completion?: boolean;
+  agent_name?: string;
   emoji?: string;
-  prompt: string;
+  prompt?: string;
   model?: string;
   repository_id?: string;
   base_branch?: string;

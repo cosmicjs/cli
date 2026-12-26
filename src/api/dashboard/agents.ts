@@ -290,11 +290,21 @@ export async function getPendingOperations(
   agentId: string,
   executionId: string
 ): Promise<PendingOperations> {
-  const response = await get<{ pending_operations: PendingOperations }>(
-    `/ai/agents/${agentId}/executions/${executionId}/pending-operations`,
-    { bucketSlug }
-  );
-  return response.pending_operations;
+  const response = await get<{
+    data?: { pending_operations?: PendingOperations };
+    pending_operations?: PendingOperations;
+  }>(`/ai/agents/${agentId}/executions/${executionId}/pending-operations`, { bucketSlug });
+  const pending = response.data?.pending_operations ?? response.pending_operations;
+  // An empty result here would be read as "nothing to approve" and complete the run.
+  if (!pending) throw new Error('The API did not return the pending operations');
+  return pending;
+}
+
+export interface OperationResults {
+  object_types: unknown[];
+  objects: unknown[];
+  env_vars: unknown[];
+  errors: Array<{ type?: string; error?: string; operation?: PendingOperation }>;
 }
 
 export async function executeOperations(
@@ -306,13 +316,19 @@ export async function executeOperations(
     objects?: number[];
     env_vars?: number[];
   }
-): Promise<{ success: boolean; results?: unknown[] }> {
-  const response = await post<{ success: boolean; results?: unknown[] }>(
+): Promise<OperationResults> {
+  const response = await post<{ data?: Partial<OperationResults> }>(
     `/ai/agents/${agentId}/executions/${executionId}/execute-operations`,
-    { operations },
+    operations,
     { bucketSlug }
   );
-  return response;
+  const data = response.data ?? {};
+  return {
+    object_types: data.object_types ?? [],
+    objects: data.objects ?? [],
+    env_vars: data.env_vars ?? [],
+    errors: data.errors ?? [],
+  };
 }
 
 export async function markExecutionComplete(

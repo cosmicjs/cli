@@ -27,7 +27,7 @@ async function listWorkflows(options: {
     spinner.start('Loading workflows...');
     const workflows = await api.listWorkflows(bucketSlug, {
       status: options.status as 'active' | 'draft' | 'paused',
-      schedule_type: options.scheduleType as 'manual' | 'cron' | 'event_triggered',
+      schedule_type: options.scheduleType ? parseScheduleType(options.scheduleType) : undefined,
       limit: options.limit ? parseInt(options.limit, 10) : undefined,
     });
 
@@ -421,6 +421,8 @@ async function createWorkflow(options: {
 }): Promise<void> {
   const bucketSlug = requireBucket();
 
+  const scheduleType = parseScheduleType(options.scheduleType || 'manual');
+
   // Get name if not provided
   const name =
     options.name ||
@@ -429,38 +431,17 @@ async function createWorkflow(options: {
       required: true,
     }));
 
-  // Get description if not provided
+  // Only ask for the optional description when the name was asked for too
   const description =
-    options.description ||
-    (await prompts.text({
-      message: 'Description (optional):',
-      required: false,
-    }));
+    options.description ??
+    (options.name
+      ? ''
+      : await prompts.text({ message: 'Description (optional):', required: false }));
 
   // Workflows require at least one step - get initial agent
-  let agentId = options.agent;
-  if (!agentId) {
-    // List agents and let user select
-    spinner.start('Loading agents...');
-    const agents = await api.listAgents(bucketSlug);
-    spinner.stop();
-
-    if (agents.length === 0) {
-      display.error('No agents found. Workflows require at least one step.');
-      display.info(`Create an agent first: ${chalk.cyan('cosmic agents create')}`);
-      process.exit(1);
-    }
-
-    const agentChoices = agents.map((agent) => ({
-      name: agent.id,
-      message: `${agent.emoji || '🤖'} ${agent.agent_name} (${agent.agent_type})`,
-    }));
-
-    agentId = await prompts.select({
-      message: 'Select initial agent for the workflow:',
-      choices: agentChoices,
-    });
-  }
+  const agentId =
+    options.agent ||
+    (await selectTeamAgent(bucketSlug, 'Select initial agent for the workflow:'));
 
   try {
     // Fetch the agent
@@ -478,7 +459,7 @@ async function createWorkflow(options: {
       description: description || undefined,
       emoji: options.emoji || undefined,
       steps: [initialStep],
-      schedule_type: (options.scheduleType as 'manual' | 'cron' | 'event_triggered') || 'manual',
+      schedule_type: scheduleType,
       status: (options.status as 'active' | 'draft' | 'paused') || 'draft',
     };
 
@@ -520,39 +501,60 @@ async function createWorkflow(options: {
 }
 
 /**
- * Convert agent to workflow step format
- * Matches the dashboard's AddToWorkflowModal agentToStep function
+ * Build the workflow step that runs a saved agent. Workflows only run team
+ * agents, which they reference by ID.
  */
-function agentToWorkflowStep(agent: Agent, stepNumber: number): Record<string, unknown> {
-  const step: Record<string, unknown> = {
+export function agentToWorkflowStep(agent: Agent, stepNumber: number): WorkflowStep {
+  if (agent.agent_type !== 'team') {
+    throw new Error(
+      `Workflows run team agents, and "${agent.agent_name}" is a ${agent.agent_type} agent. Create a team agent with: cosmic agents create --type team`
+    );
+  }
+  return {
     step_number: stepNumber,
     type: 'agent',
     name: agent.agent_name,
-    agent_type: agent.agent_type,
+    agent_type: 'team',
     config: {
+      agent_id: agent.id,
       emoji: agent.emoji,
-      prompt: agent.prompt,
-      model: agent.model,
-      context: agent.context,
-      email_notifications: agent.email_notifications,
-      require_approval: agent.require_approval,
+      prompt: agent.prompt || `Run ${agent.agent_name}.`,
     },
     wait_for_completion: true,
   };
+}
 
-  // Add repository-specific fields to config
-  if (agent.agent_type === 'repository') {
-    (step.config as Record<string, unknown>).repository_id = agent.repository_id;
-    (step.config as Record<string, unknown>).base_branch = agent.base_branch;
+/** Ask which team agent to use */
+async function selectTeamAgent(bucketSlug: string, message: string): Promise<string> {
+  spinner.start('Loading agents...');
+  const agents = (await api.listAgents(bucketSlug)).filter((agent) => agent.agent_type === 'team');
+  spinner.stop();
+
+  if (agents.length === 0) {
+    display.error('No team agents found. Every workflow step runs a team agent.');
+    display.info(`Create one first: ${chalk.cyan('cosmic agents create --type team')}`);
+    process.exit(1);
   }
 
-  // Add computer_use-specific fields to config
-  if (agent.agent_type === 'computer_use') {
-    (step.config as Record<string, unknown>).start_url = agent.start_url;
-    (step.config as Record<string, unknown>).goal = agent.goal;
-  }
+  return prompts.select({
+    message,
+    choices: agents.map((agent) => ({
+      name: agent.id,
+      message: `${agent.emoji || '🤖'} ${agent.agent_name}`,
+    })),
+  });
+}
 
-  return step;
+const SCHEDULE_TYPES = ['manual', 'scheduled', 'event'] as const;
+type ScheduleType = (typeof SCHEDULE_TYPES)[number];
+
+/** Accept the API's names, and the ones earlier CLI versions documented */
+export function parseScheduleType(value: string): ScheduleType {
+  const type = { cron: 'scheduled', event_triggered: 'event' }[value] ?? value;
+  if (!SCHEDULE_TYPES.includes(type as ScheduleType)) {
+    throw new Error(`Invalid schedule type "${value}". Use ${SCHEDULE_TYPES.join(', ')}.`);
+  }
+  return type as ScheduleType;
 }
 
 /**
@@ -568,29 +570,7 @@ async function addStepToWorkflow(
   const bucketSlug = requireBucket();
 
   // Get agent ID if not provided
-  let agentId = options.agent;
-  if (!agentId) {
-    // List agents and let user select
-    spinner.start('Loading agents...');
-    const agents = await api.listAgents(bucketSlug);
-    spinner.stop();
-
-    if (agents.length === 0) {
-      display.error('No agents found');
-      display.info(`Create an agent first: ${chalk.cyan('cosmic agents create')}`);
-      process.exit(1);
-    }
-
-    const agentChoices = agents.map((agent) => ({
-      name: agent.id,
-      message: `${agent.emoji || '🤖'} ${agent.agent_name} (${agent.agent_type})`,
-    }));
-
-    agentId = await prompts.select({
-      message: 'Select agent to add:',
-      choices: agentChoices,
-    });
-  }
+  const agentId = options.agent || (await selectTeamAgent(bucketSlug, 'Select agent to add:'));
 
   try {
     // Fetch the agent
@@ -704,7 +684,7 @@ async function removeStepFromWorkflow(
     // Confirm deletion
     if (!options.force) {
       const confirmed = await prompts.confirm({
-        message: `Remove step ${stepNumber} (${stepToRemove.agent_name})?`,
+        message: `Remove step ${stepNumber} (${stepToRemove.name || stepToRemove.agent_name})?`,
       });
 
       if (!confirmed) {
@@ -720,7 +700,7 @@ async function removeStepFromWorkflow(
     const updatedWorkflow = await api.updateWorkflow(bucketSlug, workflowId, {
       steps: newSteps,
     });
-    spinner.succeed(`Removed step ${stepNumber} (${stepToRemove.agent_name})`);
+    spinner.succeed(`Removed step ${stepNumber} (${stepToRemove.name || stepToRemove.agent_name})`);
 
     if (options.json) {
       display.json(updatedWorkflow);
@@ -798,7 +778,7 @@ export function createWorkflowsCommands(program: Command): void {
     .alias('ls')
     .description('List workflows')
     .option('-s, --status <status>', 'Filter by status (active, draft, paused)')
-    .option('--schedule-type <type>', 'Filter by schedule type (manual, cron, event_triggered)')
+    .option('--schedule-type <type>', 'Filter by schedule type (manual, scheduled, event)')
     .option('-l, --limit <number>', 'Limit results')
     .option('--json', 'Output as JSON')
     .action(listWorkflows);
@@ -812,20 +792,20 @@ export function createWorkflowsCommands(program: Command): void {
   workflowsCmd
     .command('create')
     .alias('add')
-    .description('Create a new workflow (requires at least one agent as initial step)')
+    .description('Create a new workflow (the first step runs a team agent)')
     .option('-n, --name <name>', 'Workflow name')
     .option('-d, --description <description>', 'Workflow description')
     .option('-e, --emoji <emoji>', 'Workflow emoji (e.g., ⚡, 📧, 🔄)')
-    .option('-a, --agent <agentId>', 'Initial agent ID for the first step')
-    .option('--schedule-type <type>', 'Schedule type (manual, cron, event_triggered)', 'manual')
+    .option('-a, --agent <agentId>', 'Team agent ID for the first step')
+    .option('--schedule-type <type>', 'Schedule type (manual, scheduled, event)', 'manual')
     .option('--status <status>', 'Initial status (draft, active, paused)', 'draft')
     .option('--json', 'Output as JSON')
     .action(createWorkflow);
 
   workflowsCmd
     .command('add-step <workflowId>')
-    .description('Add an agent as a step to a workflow')
-    .option('-a, --agent <agentId>', 'Agent ID to add as step')
+    .description('Add a team agent as a step to a workflow')
+    .option('-a, --agent <agentId>', 'Team agent ID to add as step')
     .option('--json', 'Output as JSON')
     .action(addStepToWorkflow);
 
