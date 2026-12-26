@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.24.0
+
+### Minor Changes
+
+- bee22c0: `cosmic agents create` defaults to a team agent when `--type` is left out. `cosmic automate` creates team agents with capabilities, and builds workflow steps that run saved agents.
+
 ## 1.23.0
 
 ### Minor Changes
