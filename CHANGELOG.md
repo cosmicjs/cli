@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.21.0
+
+### Minor Changes
+
+- 2814f30: Add --json to commands that return data or change something, include next_step in agent-verify JSON, and say when objects create saved a draft.
+
 ## 1.20.0
 
 ### Minor Changes
