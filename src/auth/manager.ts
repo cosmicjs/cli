@@ -19,16 +19,6 @@ import { personalTokenFromEnv } from './projectToken.js';
 // Token expiration buffer (refresh 5 minutes before expiry)
 const TOKEN_EXPIRY_BUFFER = 5 * 60 * 1000;
 
-// Default Dashboard API URL (can be overridden by COSMIC_DAPI_URL env var)
-const DEFAULT_DASHBOARD_API_URL = 'https://dapi.cosmicjs.com/v3';
-
-/**
- * Get the Dashboard API URL (respects COSMIC_DAPI_URL env var)
- */
-function getDashboardApiUrl(): string {
-  return process.env.COSMIC_DAPI_URL || DEFAULT_DASHBOARD_API_URL;
-}
-
 // Common headers for Dashboard API requests
 const getCommonHeaders = (): Record<string, string> => ({
   'Content-Type': 'application/json',
@@ -54,7 +44,7 @@ export async function resolveEnvTokenKind(): Promise<void> {
 
   if (!kind) {
     try {
-      const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
+      const response = await fetch(`${getApiUrl()}/users/get`, {
         headers: { ...getCommonHeaders(), Authorization: `Bearer ${token}` },
       });
       if (response.ok) kind = 'personal';
@@ -77,7 +67,7 @@ export async function resolveEnvTokenKind(): Promise<void> {
 export async function verifyEmail(
   verificationCode: string
 ): Promise<{ user: CosmicUser; accessToken: string }> {
-  const response = await fetch(`${getDashboardApiUrl()}/users/verifyEmail`, {
+  const response = await fetch(`${getApiUrl()}/users/verifyEmail`, {
     method: 'POST',
     headers: getCommonHeaders(),
     body: JSON.stringify({ verification_code: verificationCode }),
@@ -116,7 +106,7 @@ export async function verifyEmail(
  * Resend verification email
  */
 export async function resendVerificationEmail(email: string): Promise<void> {
-  const response = await fetch(`${getDashboardApiUrl()}/users/resendVerificationEmail`, {
+  const response = await fetch(`${getApiUrl()}/users/resendVerificationEmail`, {
     method: 'POST',
     headers: getCommonHeaders(),
     body: JSON.stringify({ email }),
@@ -149,7 +139,7 @@ export async function authenticateWithPassword(
     headers['x-cosmic-otp'] = otp;
   }
 
-  const response = await fetch(`${getDashboardApiUrl()}/users/authenticate`, {
+  const response = await fetch(`${getApiUrl()}/users/authenticate`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ email, password }),
@@ -226,7 +216,7 @@ export async function authenticateWithToken(
     throw new Error('Invalid token format. Account Tokens start with cos_');
   }
 
-  const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
+  const response = await fetch(`${getApiUrl()}/users/get`, {
     headers: {
       ...getCommonHeaders(),
       Authorization: `Bearer ${token}`,
@@ -303,6 +293,17 @@ export function getBucketKeys(): { readKey?: string; writeKey?: string } {
 }
 
 /**
+ * After a login replaces another one: keep the bucket keys and context for the
+ * same person, and clear them when the account changed.
+ */
+export function clearOtherAccountState(previousEmail: string | undefined): void {
+  const { accessToken, expiresAt, user } = getCredentials();
+  if (!previousEmail || !user || previousEmail.toLowerCase() === user.email.toLowerCase()) return;
+  logout();
+  setCredentials({ accessToken, expiresAt, user });
+}
+
+/**
  * Logout - clear all credentials and context
  */
 export function logout(): void {
@@ -354,7 +355,7 @@ export async function validateAuth(): Promise<boolean> {
 
   if (accessToken) {
     try {
-      const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
+      const response = await fetch(`${getApiUrl()}/users/get`, {
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Origin': 'https://app.cosmicjs.com',
@@ -397,7 +398,7 @@ export async function checkLogin(): Promise<'valid' | 'rejected' | 'unknown'> {
   const accessToken = personalTokenFromEnv() || getCredentials().accessToken;
   if (!accessToken) return 'rejected';
   try {
-    const response = await fetch(`${getDashboardApiUrl()}/users/get`, {
+    const response = await fetch(`${getApiUrl()}/users/get`, {
       headers: { ...getCommonHeaders(), Authorization: `Bearer ${accessToken}` },
     });
     if (response.ok) return 'valid';

@@ -154,6 +154,7 @@ export {
   getLatestDeploymentStatus,
   deployAIApp,
   checkRepoAvailability,
+  getGithubConnection,
   type Deployment,
   type DeploymentLog,
   type DeploymentStatusResponse,
@@ -162,6 +163,7 @@ export {
   type DeployAIAppData,
   type DeployAIAppResponse,
   type RepoAvailabilityResponse,
+  type GithubConnection,
 } from './deployments.js';
 
 // Domains

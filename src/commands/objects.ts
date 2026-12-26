@@ -208,6 +208,7 @@ async function createObject(options: {
   content?: string;
   status?: string;
   metadata?: string;
+  triggerWebhook?: boolean;
   json?: boolean;
 }): Promise<void> {
   requireBucket();
@@ -250,6 +251,8 @@ async function createObject(options: {
       }
     }
 
+    if (options.triggerWebhook) objectData.trigger_webhook = true;
+
     const result = await sdk.objects.insertOne(objectData);
     const obj = result.object;
     spinner.succeed(`Created object: ${chalk.cyan(obj.title)}`);
@@ -284,6 +287,7 @@ async function updateObject(
     content?: string;
     status?: string;
     metadata?: string;
+    triggerWebhook?: boolean;
     json?: boolean;
   }
 ): Promise<void> {
@@ -313,6 +317,8 @@ async function updateObject(
         process.exit(1);
       }
     }
+
+    if (options.triggerWebhook) data.trigger_webhook = true;
 
     const result = await sdk.objects.updateOne(objectId, data);
     const obj = result.object;
@@ -670,6 +676,7 @@ export function createObjectsCommands(program: Command): void {
     .option('--content <content>', 'Object content')
     .option('--status <status>', 'Object status (published, draft)', 'draft')
     .option('--metadata <json>', 'Object metadata as JSON')
+    .option('--trigger-webhook', 'Send this change to matching webhooks')
     .option('--json', 'Output as JSON')
     .action(createObject);
 
@@ -682,6 +689,7 @@ export function createObjectsCommands(program: Command): void {
     .option('--content <content>', 'New content')
     .option('--status <status>', 'New status')
     .option('--metadata <json>', 'New metadata as JSON')
+    .option('--trigger-webhook', 'Send this change to matching webhooks')
     .option('--json', 'Output as JSON')
     .action(updateObject);
 

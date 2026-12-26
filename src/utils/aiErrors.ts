@@ -11,28 +11,29 @@ const BILLING_URL = 'https://app.cosmicjs.com/account/billing';
  * Error patterns that indicate an AI token limit or payment-required issue.
  * The backend returns 402 PaymentRequired with these message patterns.
  */
-const TOKEN_LIMIT_PATTERNS = [
-  'token usage limit',
-  'AI token usage limit',
-  'INSUFFICIENT_CREDITS',
-  'insufficient_credits',
-  'payment required',
-  'Payment Required',
-];
+const TOKEN_LIMIT_PATTERNS = ['token usage limit', 'insufficient_credits'];
+
+const PAYMENT_PATTERNS = [...TOKEN_LIMIT_PATTERNS, 'payment required'];
+
+/** True when the message says tokens ran out, not some other plan limit */
+function isOutOfTokens(message: string): boolean {
+  const text = message.toLowerCase();
+  return TOKEN_LIMIT_PATTERNS.some((pattern) => text.includes(pattern));
+}
 
 /**
- * Check if an error is an AI token limit / payment-required error.
- * Works with Error objects, HTTP status codes embedded in messages,
- * and backend-specific error codes.
+ * Check if an error is a payment-required (402) error from an AI request. Being
+ * out of tokens is one cause. A premium model on a free plan and an unclaimed
+ * project are others.
  */
-export function isAITokenLimitError(error: unknown): boolean {
+export function isAIPaymentError(error: unknown): boolean {
   if (!error) return false;
 
   const message = getErrorMessage(error);
 
   // Check message patterns
-  for (const pattern of TOKEN_LIMIT_PATTERNS) {
-    if (message.toLowerCase().includes(pattern.toLowerCase())) {
+  for (const pattern of PAYMENT_PATTERNS) {
+    if (message.toLowerCase().includes(pattern)) {
       return true;
     }
   }
@@ -69,7 +70,9 @@ function getErrorMessage(error: unknown): string {
   if (typeof error === 'string') return error;
   if (typeof error === 'object' && error !== null) {
     const obj = error as Record<string, unknown>;
+    const body = (obj.response as { data?: { message?: string } } | undefined)?.data;
     return (
+      body?.message ||
       (obj.message as string) ||
       (obj.error as string) ||
       ''
@@ -79,17 +82,30 @@ function getErrorMessage(error: unknown): string {
 }
 
 /**
- * Display a user-friendly AI token limit error with upgrade options.
+ * Explain a payment-required error: upgrade options when tokens ran out, or
+ * the API's own reason for anything else.
  * Used across all CLI commands and the chat REPL.
  *
  * @param error - The original error (used to extract details)
  * @param context - Optional context like { model } for richer messaging
  */
-export function showAITokenUpgradePrompt(
+export function showAIPaymentError(
   error?: unknown,
   context?: { model?: string }
 ): void {
   const message = error ? getErrorMessage(error) : '';
+
+  if (message && !isOutOfTokens(message)) {
+    console.log();
+    console.log(chalk.red(`✗ ${message}`));
+    if (/\bpaid plan\b/i.test(message)) {
+      console.log();
+      console.log(chalk.dim('  Upgrade:              ') + chalk.cyan('cosmic upgrade'));
+      console.log(chalk.dim('  Use another model:    ') + chalk.cyan('--model <model>'));
+    }
+    console.log();
+    return;
+  }
 
   console.log();
   console.log(chalk.red('✗ AI Token Limit Reached'));
@@ -132,4 +148,4 @@ export async function openBillingPage(): Promise<void> {
   }
 }
 
-export default { isAITokenLimitError, showAITokenUpgradePrompt, openBillingPage };
+export default { isAIPaymentError, showAIPaymentError, openBillingPage };

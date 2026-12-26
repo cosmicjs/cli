@@ -159,6 +159,22 @@ export async function executeWorkflow(
   return response as unknown as WorkflowExecution;
 }
 
+interface ExecutionList {
+  executions?: WorkflowExecution[];
+  total?: number;
+}
+
+interface ExecutionResponse {
+  execution?: WorkflowExecution;
+  data?: { execution?: WorkflowExecution };
+}
+
+function executionFrom(response: ExecutionResponse): WorkflowExecution {
+  const execution = response.data?.execution ?? response.execution;
+  if (!execution) throw new Error('The API did not return the execution');
+  return execution;
+}
+
 export async function listExecutions(
   bucketSlug: string,
   options: { workflow_id?: string; status?: string; limit?: number } = {}
@@ -169,15 +185,14 @@ export async function listExecutions(
   if (options.status) params.status = options.status;
   if (options.limit) params.limit = options.limit;
 
-  const response = await get<{
-    executions: WorkflowExecution[];
-    total: number;
-  }>('/ai/executions', { bucketSlug, params });
+  const response = await get<ExecutionList & { data?: ExecutionList }>('/ai/executions', {
+    bucketSlug,
+    params,
+  });
+  const list = response.data ?? response;
+  const executions = list.executions || [];
 
-  return {
-    executions: response.executions || [],
-    total: response.total || 0,
-  };
+  return { executions, total: list.total ?? executions.length };
 }
 
 export async function getExecution(
@@ -205,12 +220,12 @@ export async function cancelExecution(
   bucketSlug: string,
   executionId: string
 ): Promise<WorkflowExecution> {
-  const response = await post<{ execution: WorkflowExecution }>(
+  const response = await post<ExecutionResponse>(
     `/ai/executions/${executionId}/cancel`,
     {},
     { bucketSlug }
   );
-  return response.execution;
+  return executionFrom(response);
 }
 
 export async function resumeExecution(
@@ -218,10 +233,10 @@ export async function resumeExecution(
   executionId: string,
   options: { approved?: boolean } = {}
 ): Promise<WorkflowExecution> {
-  const response = await post<{ execution: WorkflowExecution }>(
+  const response = await post<ExecutionResponse>(
     `/ai/executions/${executionId}/resume`,
     options,
     { bucketSlug }
   );
-  return response.execution;
+  return executionFrom(response);
 }

@@ -10,7 +10,7 @@ import { getDefaultModel } from '../config/store.js';
 import * as display from '../utils/display.js';
 import * as spinner from '../utils/spinner.js';
 import { getSDKClient } from '../api/sdk.js';
-import { isAITokenLimitError, showAITokenUpgradePrompt } from '../utils/aiErrors.js';
+import { isAIPaymentError, showAIPaymentError } from '../utils/aiErrors.js';
 import { warnDeprecated } from '../utils/deprecated.js';
 
 /**
@@ -91,9 +91,9 @@ async function generateText(
   } catch (error: unknown) {
     display.newline();
 
-    // Check for AI token limit / payment required errors
-    if (isAITokenLimitError(error)) {
-      showAITokenUpgradePrompt(error, { model });
+    // Out of tokens, a premium model on a free plan, or an unclaimed project
+    if (isAIPaymentError(error)) {
+      showAIPaymentError(error, { model });
       process.exit(1);
     }
 
@@ -179,9 +179,9 @@ async function generateImage(
   } catch (error: unknown) {
     spinner.fail('Failed to generate image');
 
-    // Check for AI token limit / payment required errors
-    if (isAITokenLimitError(error)) {
-      showAITokenUpgradePrompt(error);
+    // Out of tokens, a premium model on a free plan, or an unclaimed project
+    if (isAIPaymentError(error)) {
+      showAIPaymentError(error);
       process.exit(1);
     }
 
@@ -256,8 +256,8 @@ async function generateAudio(
   } catch (error: unknown) {
     spinner.fail('Failed to generate audio');
 
-    if (isAITokenLimitError(error)) {
-      showAITokenUpgradePrompt(error);
+    if (isAIPaymentError(error)) {
+      showAIPaymentError(error);
       process.exit(1);
     }
 
@@ -369,9 +369,9 @@ async function chat(
   } catch (error: unknown) {
     display.newline();
 
-    // Check for AI token limit / payment required errors
-    if (isAITokenLimitError(error)) {
-      showAITokenUpgradePrompt(error, { model });
+    // Out of tokens, a premium model on a free plan, or an unclaimed project
+    if (isAIPaymentError(error)) {
+      showAIPaymentError(error, { model });
       process.exit(1);
     }
 

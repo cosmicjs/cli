@@ -900,15 +900,26 @@ async function approveOperations(
     };
 
     const result = await api.executeOperations(bucketSlug, agentId, executionId, operations);
-    spinner.succeed(`Executed ${totalOps} operation(s)`);
+    const done = result.object_types.length + result.objects.length + result.env_vars.length;
+    const complete = result.errors.length === 0 && done >= totalOps;
+    const summary = `Executed ${done} of ${totalOps} operation(s)`;
+    if (complete) spinner.succeed(summary);
+    else spinner.fail(summary);
+
+    if (!complete) process.exitCode = 1;
 
     if (options.json) {
       display.json(result);
       return;
     }
 
+    for (const failure of result.errors) {
+      const data = failure.operation?.data as { title?: string } | undefined;
+      display.error(`${data?.title || failure.type || 'Operation'}: ${failure.error || 'Unknown error'}`);
+    }
+
     display.newline();
-    display.success('All operations approved and executed');
+    if (complete) display.success('All operations approved and executed');
     display.info(`View execution: ${chalk.cyan(`cosmic agents executions ${agentId} ${executionId}`)}`);
   } catch (error) {
     spinner.fail('Failed to approve operations');

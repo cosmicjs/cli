@@ -4,7 +4,7 @@
  */
 
 import * as readline from 'readline';
-import type { ChatMessage, ChatContext } from './types.js';
+import type { BuildOptions, ChatMessage, ChatContext } from './types.js';
 
 class ChatState {
   /** Conversation history */
@@ -57,6 +57,15 @@ class ChatState {
 
   /** Flag to skip confirmations during auto-continue mode */
   skipConfirmations = false;
+
+  /** Build answers given as flags */
+  build: BuildOptions = {};
+
+  /** When true, nothing is asked and the process exits after the initial prompt */
+  unattended = false;
+
+  /** Why a build did not finish. Empty when already printed, null when it finished. */
+  buildFailure: string | null = 'No app was generated. Describe the app in more detail with --prompt.';
 
   /** Reset state for a new chat session */
   reset(): void {
