@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.20.0
+
+### Minor Changes
+
+- 385e829: `cosmic agent-verify` now prints a single-use dashboard link. Open it to set a name and password and go straight to the new project.
+
 ## 1.19.0
 
 ### Minor Changes
