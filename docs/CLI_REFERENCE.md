@@ -782,7 +782,7 @@ cosmic upgrade small --workspace             # Upgrade the current workspace
 | `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
-A payment link can only start a plan. To change the plan you have, use the card it is billed to.
+If you already have a plan, a link charges the difference until it renews, and the plan changes once it is paid. The card on file puts that difference on your next invoice instead. A link can't move to a cheaper plan or switch between monthly and yearly. Use the card on file for those.
 
 ### `cosmic billing buy-tokens`
 
