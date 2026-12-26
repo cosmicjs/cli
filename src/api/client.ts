@@ -7,6 +7,7 @@ import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from 'axios';
 import { getApiUrl, getCurrentBucketSlug } from '../config/store.js';
 import { getAuthHeaders, getReadQueryParams } from '../auth/manager.js';
 import { isProjectTokenMode } from '../auth/projectToken.js';
+import { apiErrorMessage } from '../utils/apiError.js';
 import { CLI_VERSION } from '../version.js';
 import type { APIResponse } from '../types.js';
 
@@ -80,8 +81,13 @@ function getClient(): AxiosInstance {
         }
         if (error.response) {
           const data = error.response.data as Record<string, unknown>;
-          const message = (data?.message as string) || (data?.error as string) || error.message;
-          throw new Error(message);
+          const message = apiErrorMessage(data, error.message);
+          // Named httpStatus because the AI commands read `status` 402 as "out
+          // of tokens", which is wrong for other payment errors.
+          throw Object.assign(new Error(message), {
+            httpStatus: error.response.status,
+            apiCode: data?.code as string | undefined,
+          });
         }
         throw error;
       }

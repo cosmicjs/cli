@@ -143,6 +143,15 @@ export function clearCredentials(): void {
 }
 
 /**
+ * Clear the saved login. Bucket keys and the agent project are kept.
+ */
+export function clearLogin(): void {
+  credentialsStore.delete('accessToken');
+  credentialsStore.delete('expiresAt');
+  credentialsStore.delete('user');
+}
+
+/**
  * Clear bucket-specific credentials (bucketSlug, readKey, writeKey)
  * Preserves user auth (accessToken, refreshToken, etc.)
  */

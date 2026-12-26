@@ -5,25 +5,49 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
+import open from 'open';
 import { requireAuth } from '../config/context.js';
-import { getCurrentProjectId } from '../config/store.js';
+import { getCurrentProjectId, getCurrentWorkspaceId } from '../config/store.js';
 import * as display from '../utils/display.js';
 import * as spinner from '../utils/spinner.js';
 import * as prompts from '../utils/prompts.js';
 import {
-  listProjectPlans,
-  addProjectPlanSubscription,
+  listPlans as fetchPlans,
+  addPlanSubscription,
   cancelProjectPlanSubscription,
-  listProjectAddons,
-  addProjectAddonSubscription,
-  cancelProjectAddonSubscription,
-  addProjectUserAddon,
-  addProjectBucketAddon,
-  addProjectAITokensAddon,
+  listAddons as fetchAddons,
+  addAddonSubscription,
+  cancelAddonSubscription,
+  setAdditionalAddon,
+  setAITokensAddon,
+  setObjectsAddon,
+  previewCharge,
+  listTokenPacks,
+  purchaseTokenPack,
+  createPaymentLink,
+  getPaymentLink,
   getProjectBillingPortalUrl,
   getProjectUsage,
+  type Addon,
+  type AdditionalItem,
+  type BillingChangeResult,
+  type BillingTarget,
+  type ChargePreview,
+  type ChargePreviewRequest,
+  type PaymentLink,
+  type PaymentLinkRequest,
 } from '../api/dashboard/billing.js';
-import { getProject } from '../api/dashboard/core.js';
+import { getProject, getWorkspace } from '../api/dashboard/core.js';
+import type { Project, Workspace } from '../types.js';
+import {
+  describeCharge,
+  findPlanPrice,
+  paidPlanPrices,
+  parseQuantity,
+  quantityAddon,
+  tokenPackCharge,
+  type PlanPrice,
+} from '../utils/charge.js';
 
 /**
  * Require a project to be selected
@@ -37,6 +61,26 @@ function requireProject(): string {
   }
   return projectId;
 }
+
+interface TargetOptions {
+  workspace?: boolean;
+}
+
+/**
+ * What a command bills: the current project, or the workspace with --workspace
+ */
+function requireTarget({ workspace }: TargetOptions): BillingTarget {
+  if (!workspace) return { type: 'project', id: requireProject() };
+  const id = getCurrentWorkspaceId();
+  if (!id) throw new Error('No workspace selected. Run `cosmic use <workspace>` to set one.');
+  return { type: 'workspace', id };
+}
+
+/** The project or workspace, for the add-on quantities it has now. */
+type Billed = Project | Workspace;
+
+const getBilled = ({ type, id }: BillingTarget): Promise<Billed> =>
+  type === 'workspace' ? getWorkspace(id) : getProject(id);
 
 /**
  * Format a price with commas: 1069.2 -> "$1,069.20/yr"
@@ -55,12 +99,9 @@ const BILLING_URL = 'https://app.cosmicjs.com/account/billing';
  */
 async function openInBrowser(url: string): Promise<void> {
   try {
-    const { exec } = await import('child_process');
-    const platform = process.platform;
-    const cmd = platform === 'darwin' ? 'open' : platform === 'win32' ? 'start' : 'xdg-open';
-    exec(`${cmd} "${url}"`);
+    await open(url);
   } catch {
-    // Silently fail if can't open browser
+    // The URL is always printed too
   }
 }
 
@@ -88,19 +129,237 @@ async function showBillingLink(context: 'manage' | 'setup'): Promise<void> {
 }
 
 // ============================================================================
+// Purchases
+// ============================================================================
+
+interface Purchase {
+  target: BillingTarget;
+  /** What is being bought, such as "Team plan (monthly)". */
+  label: string;
+  /** What to price, or the charge itself when it is already known. */
+  change: ChargePreviewRequest | { charge: ChargePreview };
+  /** Offered instead when the card on file can't be charged. */
+  link?: PaymentLinkRequest;
+  apply: () => Promise<BillingChangeResult>;
+  json?: boolean;
+}
+
+const billingPage = ({ type, id }: BillingTarget): string =>
+  type === 'project' ? `https://app.cosmicjs.com/projects/${id}/billing/overview` : BILLING_URL;
+
+/**
+ * Report a failed purchase and exit. `billingUrl` is where to fix it.
+ */
+function failPurchase(
+  message: string,
+  options: { json?: boolean; code?: string; billingUrl?: string; charge?: ChargePreview }
+): never {
+  const { json, code, billingUrl, charge } = options;
+  spinner.clear();
+  if (json) {
+    display.json({
+      error: { message, ...(code && { code }) },
+      ...(billingUrl && { billing_url: billingUrl }),
+      ...(charge && { charge }),
+    });
+  } else {
+    display.error(message);
+    if (billingUrl) display.info(`Continue on the billing page: ${chalk.cyan(billingUrl)}`);
+  }
+  process.exit(1);
+}
+
+/** A 402, or no billing account at all: only a card fixes these. */
+const needsCard = (error: unknown): boolean =>
+  (error as { httpStatus?: number }).httpStatus === 402 ||
+  (error as Error).message.includes('not setup');
+
+/** A token that may not charge the card. It can still create a payment link. */
+const cannotCharge = (error: unknown): boolean =>
+  (error as { apiCode?: string }).apiCode === 'token_blocked';
+
+const LINK_POLL_MS = 3000;
+const LINK_WAIT_MS = 15 * 60 * 1000;
+
+const linkStatusMessages = (type: BillingTarget['type']): Record<PaymentLink['status'], string> => ({
+  open: 'Not paid yet.',
+  processing: `Paid. It has not been applied to the ${type} yet, so check again in a minute.`,
+  applied: `Paid and applied to the ${type}.`,
+  expired: 'This link expired without being paid. Create a new one.',
+  refunded: `Paid, but the ${type} could not use it, so the payment was refunded.`,
+  canceled: 'Paid, and what it bought has since been cancelled.',
+});
+
+function showLinkStatus({ type }: BillingTarget, link: PaymentLink): void {
+  const message = linkStatusMessages(type)[link.status] ?? `Status: ${link.status}`;
+  if (link.status === 'applied') display.success(message);
+  else if (link.status === 'open' || link.status === 'processing') display.info(message);
+  else display.warning(message);
+  if (link.url) console.log(`\n  ${chalk.cyan(link.url)}\n`);
+}
+
+/** Wait until a link is applied or can no longer be paid. */
+async function waitForPayment(target: BillingTarget, id: string): Promise<PaymentLink> {
+  const deadline = Date.now() + LINK_WAIT_MS;
+  for (;;) {
+    const link = await getPaymentLink(target, id);
+    const settled = link.status !== 'open' && link.status !== 'processing';
+    if (settled || Date.now() > deadline) return link;
+    await new Promise((resolve) => setTimeout(resolve, LINK_POLL_MS));
+  }
+}
+
+/**
+ * Create a link for someone to pay on Stripe's page. Charges nothing. In a
+ * terminal this waits for the payment. Elsewhere it prints how to check.
+ */
+async function sendPaymentLink(
+  { target, label, json }: Pick<Purchase, 'target' | 'label' | 'json'>,
+  request: PaymentLinkRequest
+): Promise<void> {
+  let link;
+  try {
+    spinner.start('Creating a payment link...');
+    link = await createPaymentLink(target, request);
+    spinner.clear();
+  } catch (error) {
+    failPurchase((error as Error).message, { json });
+  }
+
+  const checkCommand = `cosmic billing payment ${link.id}${target.type === 'workspace' ? ' --workspace' : ''}`;
+  if (json) {
+    display.json({
+      status: 'payment_required',
+      id: link.id,
+      payment_url: link.url,
+      expires_at: link.expires_at,
+      charge: link.charge,
+      check_command: `${checkCommand} --json`,
+    });
+    return;
+  }
+
+  console.log(`${chalk.cyan(label)}: ${describeCharge(link.charge)}`);
+  console.log(`\nPay here. Nothing is charged until you do:\n\n  ${chalk.cyan(link.url)}\n`);
+  display.dim(`Check on it any time: ${checkCommand}`);
+
+  if (!process.stdin.isTTY || !process.stdout.isTTY || prompts.isAssumeYes()) return;
+  if (await prompts.offer({ message: 'Open it in your browser?', initial: true })) {
+    await openInBrowser(link.url);
+  }
+  try {
+    spinner.start('Waiting for the payment. Press Ctrl+C to stop waiting; the link keeps working.');
+    const result = await waitForPayment(target, link.id);
+    spinner.clear();
+    showLinkStatus(target, result);
+  } catch (error) {
+    spinner.clear();
+    display.warning(`Could not check the payment: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * Show what a change costs, confirm it, and apply it. Stops if the charge
+ * can't be worked out, so nothing is bought at an unknown price.
+ */
+async function purchase({ target, label, change, link, apply, json }: Purchase): Promise<void> {
+  const billingUrl = billingPage(target);
+
+  let charge: ChargePreview | null;
+  try {
+    spinner.start('Checking the charge...');
+    charge = 'charge' in change ? change.charge : await previewCharge(target, change);
+    spinner.clear();
+  } catch (error) {
+    failPurchase(
+      `Could not work out what this costs, so nothing was changed: ${(error as Error).message}`,
+      { json }
+    );
+  }
+  if (!charge && link) return sendPaymentLink({ target, label, json }, link);
+  if (!charge) {
+    failPurchase(`There is no card on file for this ${target.type}.`, {
+      json,
+      code: 'card_required',
+      billingUrl,
+    });
+  }
+
+  const summary = describeCharge(charge);
+  if (json) {
+    if (!prompts.isAssumeYes()) {
+      failPurchase(`${label}: ${summary} Re-run with --yes to approve it.`, {
+        json,
+        code: 'confirmation_required',
+        charge,
+      });
+    }
+  } else {
+    console.log(`${chalk.cyan(label)}: ${summary}`);
+    if (!(await prompts.confirm({ message: 'Go ahead?', initial: true }))) {
+      display.info('Cancelled');
+      return;
+    }
+  }
+
+  let result: BillingChangeResult;
+  try {
+    spinner.start('Applying the change...');
+    result = await apply();
+    spinner.clear();
+  } catch (error) {
+    if (link && (needsCard(error) || cannotCharge(error))) {
+      spinner.clear();
+      if (!json) display.info((error as Error).message);
+      return sendPaymentLink({ target, label, json }, link);
+    }
+    failPurchase((error as Error).message, {
+      json,
+      ...(needsCard(error) && { code: 'card_required', billingUrl }),
+    });
+  }
+
+  if (result.requires_action && result.hosted_invoice_url) {
+    const paymentUrl = result.hosted_invoice_url;
+    if (json) {
+      display.json({
+        status: 'payment_required',
+        message: result.message,
+        payment_url: paymentUrl,
+        charge,
+      });
+      return;
+    }
+    display.warning(`Not applied yet. ${result.message}`);
+    console.log(`\n  ${chalk.cyan(paymentUrl)}\n`);
+    if (await prompts.offer({ message: 'Open it in your browser?', initial: true })) {
+      await openInBrowser(paymentUrl);
+    }
+    return;
+  }
+
+  if (json) display.json({ status: 'applied', message: result.message, charge });
+  else display.success(result.message);
+}
+
+// ============================================================================
 // Plans
 // ============================================================================
+
+/** The price a workspace is on. Project plans say which one is current. */
+const workspacePriceId = async ({ type, id }: BillingTarget): Promise<string | undefined> =>
+  type === 'workspace' ? (await getWorkspace(id)).billing_info?.price_id : undefined;
 
 /**
  * List available plans
  */
-async function listPlans(options: { json?: boolean }): Promise<void> {
+async function listPlans(options: TargetOptions & { json?: boolean }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
 
   try {
     spinner.start('Loading plans...');
-    const plans = await listProjectPlans(projectId);
+    const [plans, currentPriceId] = await Promise.all([fetchPlans(target), workspacePriceId(target)]);
     spinner.succeed(`Found ${plans.length} plan(s)`);
 
     if (plans.length === 0) {
@@ -126,7 +385,8 @@ async function listPlans(options: { json?: boolean }): Promise<void> {
         chalk.dim(plan.id),
         monthly ? formatPrice(monthly.amount, 'mo') : '-',
         yearly ? formatPrice(yearly.amount, 'yr') : '-',
-        plan.is_subscribed ? chalk.green('Yes') : chalk.dim('No'),
+        plan.is_subscribed || [monthly?.id, yearly?.id].includes(currentPriceId ?? '')
+          ? chalk.green('Yes') : chalk.dim('No'),
       ]);
     }
 
@@ -149,66 +409,203 @@ async function subscribePlan(options: {
   json?: boolean;
 }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget({});
+  const { json } = options;
 
-  let priceId = options.priceId;
-
-  if (!priceId) {
-    // Fetch plans and let user pick
-    try {
-      spinner.start('Loading plans...');
-      const plans = await listProjectPlans(projectId);
-      spinner.succeed();
-
-      const choices: { name: string; message: string }[] = [];
-      for (const plan of plans) {
-        for (const [interval, price] of Object.entries(plan.pricing || {})) {
-          const priceStr = price.amount ? formatPrice(price.amount, interval) : 'Free';
-          choices.push({
-            name: price.id,
-            message: `${plan.name} - ${priceStr}${price.is_subscribed ? ' (current)' : ''}`,
-          });
-        }
-      }
-
-      if (choices.length === 0) {
-        display.error('No plans available');
-        process.exit(1);
-      }
-
-      priceId = await prompts.select({
-        message: 'Select a plan:',
-        choices,
-      });
-    } catch (error) {
-      spinner.fail('Failed to load plans');
-      display.error((error as Error).message);
-      process.exit(1);
-    }
-  }
-
-  const confirmed = await prompts.confirm({
-    message: 'Subscribe to this plan?',
-    initial: true,
-  });
-  if (!confirmed) {
-    display.info('Cancelled');
-    return;
-  }
-
+  let prices: { id: string; label: string; message: string }[];
   try {
-    spinner.start('Subscribing to plan...');
-    const result = await addProjectPlanSubscription(projectId, priceId);
-    spinner.succeed(result.message || 'Successfully subscribed to plan');
+    spinner.start('Loading plans...');
+    const plans = await fetchPlans(target);
+    spinner.clear();
+    prices = plans.flatMap((plan) =>
+      Object.entries(plan.pricing || {}).map(([interval, price]) => ({
+        id: price.id,
+        label: `${plan.name} plan (${interval}ly)`,
+        message: `${plan.name} - ${price.amount ? formatPrice(price.amount, interval) : 'Free'}${price.is_subscribed ? ' (current)' : ''}`,
+      }))
+    );
   } catch (error) {
-    spinner.fail('Failed to subscribe to plan');
-    const msg = (error as Error).message;
-    display.error(msg);
-    if (msg.includes('not setup')) {
-      console.log();
-      await showBillingLink('setup');
+    failPurchase(`Failed to load plans: ${(error as Error).message}`, { json });
+  }
+
+  let { priceId } = options;
+  if (!priceId) {
+    if (json) {
+      failPurchase('Pass --price-id with --json. `cosmic billing plans list --json` shows them.', { json });
     }
-    process.exit(1);
+    if (prices.length === 0) failPurchase('No plans available', { json });
+    priceId = await prompts.select({
+      message: 'Select a plan:',
+      choices: prices.map(({ id, message }) => ({ name: id, message })),
+    });
+  }
+
+  const selected = prices.find(({ id }) => id === priceId);
+  if (!selected) {
+    failPurchase(`No plan has the price ID "${priceId}". \`cosmic billing plans list --json\` shows them.`, { json });
+  }
+
+  const chosen = selected.id;
+  await purchase({
+    target,
+    label: selected.label,
+    change: { type: 'plan', price_id: chosen },
+    apply: () => addPlanSubscription(target, chosen),
+    json,
+  });
+}
+
+interface LinkOptions extends TargetOptions {
+  link?: boolean;
+  json?: boolean;
+}
+
+/**
+ * Whether to create a link without trying the card: when asked to, or when a
+ * script or agent hasn't approved a charge with --yes.
+ */
+const wantsLink = ({ link, json }: LinkOptions): boolean =>
+  Boolean(link) || (!prompts.isAssumeYes() && (Boolean(json) || !process.stdin.isTTY));
+
+const planLabel = ({ planName, interval }: PlanPrice): string => `${planName} plan (${interval}ly)`;
+
+/**
+ * Upgrade the project's or workspace's plan, with the card on file or a payment link
+ */
+async function upgradePlan(
+  planName: string | undefined,
+  options: LinkOptions & { yearly?: boolean; priceId?: string }
+): Promise<void> {
+  requireAuth();
+  const target = requireTarget(options);
+  const { json, priceId } = options;
+
+  let prices: PlanPrice[];
+  try {
+    spinner.start('Loading plans...');
+    const [plans, currentPriceId] = await Promise.all([fetchPlans(target), workspacePriceId(target)]);
+    prices = paidPlanPrices(plans, currentPriceId);
+    spinner.clear();
+  } catch (error) {
+    failPurchase(`Failed to load plans: ${(error as Error).message}`, { json });
+  }
+  if (prices.length === 0) failPurchase('No plans available', { json });
+
+  let selected: PlanPrice | undefined;
+  if (priceId) {
+    selected = prices.find(({ id }) => id === priceId);
+  } else if (planName) {
+    selected = findPlanPrice(prices, planName, options.yearly ? 'year' : 'month');
+  } else {
+    if (json || !process.stdin.isTTY) {
+      const names = [...new Set(prices.map((price) => price.planName))].join(', ');
+      const example = prices[0].planName.toLowerCase().replace(/ workspace$/, '');
+      failPurchase(
+        `Name a plan, such as \`cosmic upgrade ${example}${options.workspace ? ' --workspace' : ''}\`. Plans: ${names}.`,
+        { json }
+      );
+    }
+    const chosen = await prompts.select({
+      message: 'Select a plan:',
+      choices: prices.map((price) => ({
+        name: price.id,
+        message: `${price.planName} - ${formatPrice(price.amount, price.interval)}${price.current ? ' (current)' : ''}`,
+      })),
+    });
+    selected = prices.find(({ id }) => id === chosen);
+  }
+  if (!selected) {
+    failPurchase(`No plan matches "${priceId || planName}". \`cosmic billing plans list\` shows them.`, { json });
+  }
+  if (selected.current) failPurchase(`The ${target.type} is already on this plan.`, { json });
+
+  const { id } = selected;
+  const label = planLabel(selected);
+  const link = { type: 'plan' as const, price_id: id };
+  if (wantsLink(options)) return sendPaymentLink({ target, label, json }, link);
+
+  await purchase({
+    target,
+    label,
+    change: link,
+    link,
+    apply: () => addPlanSubscription(target, id),
+    json,
+  });
+}
+
+/**
+ * Buy a pack of AI tokens, with the card on file or a payment link
+ */
+async function buyTokens(options: LinkOptions & { pack?: string }): Promise<void> {
+  requireAuth();
+  const target = requireTarget(options);
+  const { json } = options;
+
+  let packs;
+  try {
+    spinner.start('Loading token packs...');
+    packs = await listTokenPacks();
+    spinner.clear();
+  } catch (error) {
+    failPurchase(`Failed to load token packs: ${(error as Error).message}`, { json });
+  }
+  if (packs.length === 0) failPurchase('No token packs available', { json });
+
+  let wanted = options.pack;
+  if (!wanted) {
+    if (json || !process.stdin.isTTY) {
+      const names = packs.map(({ id, name }) => `${name} (${id})`).join(', ');
+      failPurchase(`Pass --pack with a name or ID. Packs: ${names}.`, { json });
+    }
+    wanted = await prompts.select({
+      message: 'Select a token pack:',
+      choices: packs.map(({ id, name, tokens, price }) => ({
+        name: id,
+        message: `${name} - ${tokens.toLocaleString('en-US')} tokens, $${price.amount.toLocaleString('en-US')}`,
+      })),
+    });
+  }
+  const pack = packs.find(
+    ({ id, name }) => id === wanted || name.toLowerCase() === wanted.trim().toLowerCase()
+  );
+  if (!pack) {
+    failPurchase(`No token pack matches "${wanted}". Run \`cosmic billing buy-tokens\` to see them.`, { json });
+  }
+
+  const label = `${pack.name} (${pack.tokens.toLocaleString('en-US')} AI tokens)`;
+  const link: PaymentLinkRequest = { type: 'token_pack', package_id: pack.id };
+  if (wantsLink(options)) return sendPaymentLink({ target, label, json }, link);
+
+  await purchase({
+    target,
+    label,
+    change: { charge: tokenPackCharge(pack) },
+    link,
+    apply: () => purchaseTokenPack(target, pack.id),
+    json,
+  });
+}
+
+/**
+ * Show whether a payment link has been paid and applied
+ */
+async function checkPayment(
+  id: string,
+  options: TargetOptions & { wait?: boolean; json?: boolean }
+): Promise<void> {
+  requireAuth();
+  const target = requireTarget(options);
+  try {
+    spinner.start(options.wait ? 'Waiting for the payment...' : 'Checking the payment...');
+    const link = options.wait
+      ? await waitForPayment(target, id)
+      : await getPaymentLink(target, id);
+    spinner.clear();
+    if (options.json) display.json(link);
+    else showLinkStatus(target, link);
+  } catch (error) {
+    failPurchase((error as Error).message, { json: options.json });
   }
 }
 
@@ -248,16 +645,13 @@ async function cancelPlan(options: { force?: boolean }): Promise<void> {
 /**
  * List available addons
  */
-async function listAddons(options: { json?: boolean }): Promise<void> {
+async function listAddons(options: TargetOptions & { json?: boolean }): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
 
   try {
     spinner.start('Loading addons...');
-    const [addons, project] = await Promise.all([
-      listProjectAddons(projectId),
-      getProject(projectId),
-    ]);
+    const [addons, billed] = await Promise.all([fetchAddons(target), getBilled(target)]);
     spinner.succeed(`Found ${addons.length} addon(s)`);
 
     if (addons.length === 0) {
@@ -269,13 +663,6 @@ async function listAddons(options: { json?: boolean }): Promise<void> {
       display.json(addons);
       return;
     }
-
-    // Build a map of quantity info from the project
-    const quantities: Record<string, number | string> = {};
-    if (project.additional_users) quantities['team'] = project.additional_users;
-    if (project.additional_buckets) quantities['bucket'] = project.additional_buckets;
-    if (project.additional_ai_tokens?.input_tokens) quantities['ai_input'] = project.additional_ai_tokens.input_tokens;
-    if (project.additional_ai_tokens?.output_tokens) quantities['ai_output'] = project.additional_ai_tokens.output_tokens;
 
     const table = display.createTable({
       head: ['Name', 'ID', 'Monthly', 'Yearly', 'Subscribed'],
@@ -291,13 +678,7 @@ async function listAddons(options: { json?: boolean }): Promise<void> {
       // Determine subscription status with actual quantities
       let subscribed: string;
       if (addon.is_additional) {
-        const nameLower = addon.name.toLowerCase();
-        let qty = 0;
-        if (nameLower.includes('bucket')) qty = (quantities['bucket'] as number) || 0;
-        else if (nameLower.includes('team') || nameLower.includes('user')) qty = (quantities['team'] as number) || 0;
-        else if (nameLower.includes('ai') && nameLower.includes('input')) qty = (quantities['ai_input'] as number) || 0;
-        else if (nameLower.includes('ai') && nameLower.includes('output')) qty = (quantities['ai_output'] as number) || 0;
-
+        const qty = currentQuantity(addon, billed);
         subscribed = qty > 0 ? chalk.green(`${qty}`) : chalk.dim('0');
       } else {
         subscribed = addon.is_subscribed ? chalk.green('Yes') : chalk.dim('No');
@@ -324,203 +705,278 @@ async function listAddons(options: { json?: boolean }): Promise<void> {
 }
 
 /**
+ * How many of a quantity addon the project or workspace has now
+ */
+function currentQuantity(addon: Addon, billed: Billed): number {
+  switch (quantityAddon(addon)) {
+    case 'users':
+      return billed.additional_users || 0;
+    case 'buckets':
+      return billed.additional_buckets || 0;
+    case 'projects':
+      return ('additional_projects' in billed && billed.additional_projects) || 0;
+    case 'objects':
+      return billed.additional_objects?.packs || 0;
+    case 'ai_input':
+      return billed.additional_ai_tokens?.input_tokens || 0;
+    case 'ai_output':
+      return billed.additional_ai_tokens?.output_tokens || 0;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * A purchase that sets a quantity. A link can start an addon, but not change
+ * or cancel one the project or workspace already has.
+ */
+const setsQuantity = (
+  fields: Omit<Purchase, 'change' | 'link'>,
+  change: ChargePreviewRequest,
+  canStart: boolean
+): Purchase => ({ ...fields, change, link: canStart ? change : undefined });
+
+const ADDITIONAL_KEYS: Partial<Record<string, AdditionalItem>> = {
+  users: 'additional_user',
+  buckets: 'additional_bucket',
+  projects: 'additional_project',
+};
+
+/**
+ * The purchase that sets a quantity addon to `quantity`
+ */
+function quantityPurchase(
+  target: BillingTarget,
+  addon: Addon,
+  billed: Billed,
+  quantity: number
+): Purchase | null {
+  const kind = quantityAddon(addon);
+  const label = `${addon.name}: ${quantity}`;
+  const canStart = quantity > 0 && currentQuantity(addon, billed) === 0;
+
+  if (kind === 'ai_input' || kind === 'ai_output') {
+    // The API replaces both token amounts, so the other one is sent as it is.
+    const current = billed.additional_ai_tokens;
+    return aiTokensPurchase(
+      target,
+      billed,
+      kind === 'ai_input' ? quantity : current?.input_tokens || 0,
+      kind === 'ai_output' ? quantity : current?.output_tokens || 0
+    );
+  }
+  if (kind === 'objects') {
+    return setsQuantity(
+      { target, label, apply: () => setObjectsAddon(target, quantity) },
+      { type: 'objects', packs: quantity },
+      canStart
+    );
+  }
+  const key = ADDITIONAL_KEYS[kind ?? ''];
+  if (!key) return null;
+  return setsQuantity(
+    { target, label, apply: () => setAdditionalAddon(target, key, quantity) },
+    { type: 'additional', key, quantity },
+    canStart
+  );
+}
+
+function aiTokensPurchase(
+  target: BillingTarget,
+  billed: Billed,
+  input: number,
+  output: number
+): Purchase {
+  const current = billed.additional_ai_tokens;
+  return setsQuantity(
+    {
+      target,
+      label: `AI tokens: ${input}M input, ${output}M output`,
+      apply: () => setAITokensAddon(target, input, output),
+    },
+    { type: 'ai_tokens', input_tokens: input, output_tokens: output },
+    input + output > 0 && !current?.input_tokens && !current?.output_tokens
+  );
+}
+
+/** Buy an addon, or create a payment link for it with --link. */
+async function buyAddon(order: Purchase, { link, json }: LinkOptions): Promise<void> {
+  if (!link) return purchase({ ...order, json });
+  if (!order.link) {
+    failPurchase(
+      `A payment link can only start an addon. To change or cancel one the ${order.target.type} has, run this without --link.`,
+      { json }
+    );
+  }
+  return sendPaymentLink({ target: order.target, label: order.label, json }, order.link);
+}
+
+const AI_TOKENS_CHOICE = 'ai_tokens';
+
+/**
+ * Pick an addon and, for AI tokens, both amounts. Resolves to a purchase, or
+ * to the addon and price when a quantity or confirmation is still needed.
+ */
+async function pickAddon(
+  target: BillingTarget,
+  addons: Addon[],
+  billed: Billed
+): Promise<{ purchase: Purchase } | { addon: Addon; priceId?: string }> {
+  const choices: { name: string; message: string }[] = [];
+  const picks = new Map<string, { addon: Addon; priceId?: string }>();
+
+  for (const addon of addons) {
+    if (addon.is_additional) {
+      const kind = quantityAddon(addon);
+      // AI input and output tokens are one choice, because they are set together
+      if (kind === 'ai_input' || kind === 'ai_output') {
+        if (choices.some(({ name }) => name === AI_TOKENS_CHOICE)) continue;
+        const { input_tokens: input = 0, output_tokens: output = 0 } =
+          billed.additional_ai_tokens || {};
+        choices.push({
+          name: AI_TOKENS_CHOICE,
+          message: `Additional AI tokens${input || output ? ` (current: ${input}M input, ${output}M output)` : ''}`,
+        });
+        continue;
+      }
+      const monthly = addon.pricing?.month;
+      const current = currentQuantity(addon, billed);
+      choices.push({
+        name: addon.id,
+        message: `${addon.name}${monthly ? ` - ${formatPrice(monthly.amount, 'mo')} ea` : ''}${current ? ` (current: ${current})` : ''}`,
+      });
+      picks.set(addon.id, { addon });
+      continue;
+    }
+
+    for (const [interval, price] of Object.entries(addon.pricing || {})) {
+      choices.push({
+        name: price.id,
+        message: `${addon.name} - ${price.amount ? formatPrice(price.amount, interval) : 'Free'}${price.is_subscribed ? ' (subscribed)' : ''}`,
+      });
+      picks.set(price.id, { addon, priceId: price.id });
+    }
+  }
+
+  if (choices.length === 0) failPurchase('No addons available', {});
+  const selected = await prompts.select({ message: 'Select an addon:', choices });
+
+  if (selected === AI_TOKENS_CHOICE) {
+    const current = billed.additional_ai_tokens;
+    const values = await prompts.form<{ input_tokens: string; output_tokens: string }>({
+      message: 'Set AI token quantities (in millions, 0 to cancel):',
+      choices: [
+        { name: 'input_tokens', message: 'Input tokens', initial: String(current?.input_tokens || 0) },
+        { name: 'output_tokens', message: 'Output tokens', initial: String(current?.output_tokens || 0) },
+      ],
+    });
+    return {
+      purchase: aiTokensPurchase(
+        target,
+        billed,
+        parseQuantity(values.input_tokens),
+        parseQuantity(values.output_tokens)
+      ),
+    };
+  }
+  return picks.get(selected)!;
+}
+
+/**
  * Subscribe to an addon
  */
-async function subscribeAddon(options: {
-  addonId?: string;
-  priceId?: string;
-  quantity?: string;
-  json?: boolean;
-}): Promise<void> {
+async function subscribeAddon(
+  options: LinkOptions & { addonId?: string; priceId?: string; quantity?: string }
+): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
-
-  let addonId = options.addonId;
-  let priceId = options.priceId;
-
-  let selectedAddonName = '';
-
-  if (!addonId || !priceId) {
-    try {
-      spinner.start('Loading addons...');
-      const [addons, project] = await Promise.all([
-        listProjectAddons(projectId),
-        getProject(projectId),
-      ]);
-      spinner.succeed();
-
-      const choices: { name: string; message: string }[] = [];
-      let aiTokensAdded = false;
-      for (const addon of addons) {
-        const nameLower = addon.name.toLowerCase();
-        // Combine AI input/output token addons into a single selection
-        if (addon.is_additional && nameLower.includes('ai') && (nameLower.includes('input') || nameLower.includes('output'))) {
-          if (!aiTokensAdded) {
-            const inputQty = project.additional_ai_tokens?.input_tokens || 0;
-            const outputQty = project.additional_ai_tokens?.output_tokens || 0;
-            const currentLabel = (inputQty || outputQty) ? ` (current: ${inputQty}M input, ${outputQty}M output)` : '';
-            choices.push({
-              name: `ai_tokens::::1::Additional AI tokens`,
-              message: `Additional AI tokens - input $5/mo ea, output $19/mo ea${currentLabel}`,
-            });
-            aiTokensAdded = true;
-          }
-          continue;
-        }
-
-        // For quantity-based addons (buckets, users), show current quantity
-        if (addon.is_additional) {
-          let currentQty = 0;
-          if (nameLower.includes('bucket')) currentQty = project.additional_buckets || 0;
-          else if (nameLower.includes('team') || nameLower.includes('user')) currentQty = project.additional_users || 0;
-          const monthly = addon.pricing?.month;
-          const priceStr = monthly ? formatPrice(monthly.amount, 'mo') : '';
-          const currentLabel = currentQty > 0 ? ` (current: ${currentQty})` : '';
-          choices.push({
-            name: `${addon.id}::${monthly?.id || ''}::1::${addon.name}`,
-            message: `${addon.name} - ${priceStr} ea${currentLabel}`,
-          });
-          continue;
-        }
-
-        // Regular addons: show each price interval, mark subscribed
-        for (const [interval, price] of Object.entries(addon.pricing || {})) {
-          const priceStr = price.amount ? formatPrice(price.amount, interval) : 'Free';
-          const subscribed = addon.is_subscribed && price.is_subscribed;
-          choices.push({
-            name: `${addon.id}::${price.id}::0::${addon.name}`,
-            message: `${addon.name} - ${priceStr}${subscribed ? ' (subscribed)' : ''}`,
-          });
-        }
-      }
-
-      if (choices.length === 0) {
-        display.error('No addons available');
-        process.exit(1);
-      }
-
-      const selected = await prompts.select({
-        message: 'Select an addon:',
-        choices,
-      });
-
-      const parts = selected.split('::');
-      addonId = parts[0];
-      priceId = parts[1];
-      const isAdditional = parts[2] === '1';
-      selectedAddonName = parts.slice(3).join('::');
-
-      // Quantity-based addons use dedicated endpoints, not addAddonSubscription
-      if (isAdditional) {
-        const nameLower = selectedAddonName.toLowerCase();
-        const isAITokenAddon = nameLower.includes('ai') && nameLower.includes('token');
-
-        let quantity = 0;
-        let inputTokens = 0;
-        let outputTokens = 0;
-
-        if (isAITokenAddon) {
-          // AI tokens must always send both input and output values together
-          // (backend replaces both; sending 0 for one resets it)
-          // Default to current project values so user sees what's already set
-          const currentInput = project.additional_ai_tokens?.input_tokens || 0;
-          const currentOutput = project.additional_ai_tokens?.output_tokens || 0;
-
-          const values = await prompts.form<{ input_tokens: string; output_tokens: string }>({
-            message: 'Set AI token quantities (in millions, 0 to cancel):',
-            choices: [
-              { name: 'input_tokens', message: 'Input tokens', initial: String(currentInput) },
-              { name: 'output_tokens', message: 'Output tokens', initial: String(currentOutput) },
-            ],
-          });
-          inputTokens = parseInt(values.input_tokens, 10) || 0;
-          outputTokens = parseInt(values.output_tokens, 10) || 0;
-        } else {
-          // Default to current quantity for buckets/users
-          let currentQty = 1;
-          if (nameLower.includes('bucket')) currentQty = project.additional_buckets || 1;
-          else if (nameLower.includes('team') || nameLower.includes('user')) currentQty = project.additional_users || 1;
-
-          quantity = options.quantity
-            ? parseInt(options.quantity, 10)
-            : await prompts.number({
-              message: 'Quantity (0 to cancel):',
-              initial: currentQty,
-              min: 0,
-            });
-        }
-
-        const confirmMsg = isAITokenAddon
-          ? `Update AI tokens to ${inputTokens}M input, ${outputTokens}M output?`
-          : `Set ${selectedAddonName} to ${quantity}?`;
-        const addonConfirmed = await prompts.confirm({
-          message: confirmMsg,
-          initial: true,
-        });
-        if (!addonConfirmed) {
-          display.info('Cancelled');
-          return;
-        }
-
-        try {
-          const spinnerMsg = isAITokenAddon
-            ? `Updating AI tokens (input: ${inputTokens}M, output: ${outputTokens}M)...`
-            : `Updating ${selectedAddonName}...`;
-          spinner.start(spinnerMsg);
-          let result: { message: string };
-          if (nameLower.includes('bucket')) {
-            result = await addProjectBucketAddon(projectId, quantity);
-          } else if (nameLower.includes('team') || nameLower.includes('user')) {
-            result = await addProjectUserAddon(projectId, quantity);
-          } else if (isAITokenAddon) {
-            result = await addProjectAITokensAddon(projectId, inputTokens, outputTokens);
-          } else {
-            // Fallback to generic
-            result = await addProjectAddonSubscription(projectId, addonId!, priceId!);
-          }
-          spinner.succeed(result.message);
-        } catch (error) {
-          spinner.fail(`Failed to update ${selectedAddonName}`);
-          const msg = (error as Error).message;
-          display.error(msg);
-          if (msg.includes('not setup')) {
-            console.log();
-            await showBillingLink('setup');
-          }
-          process.exit(1);
-        }
-        return;
-      }
-    } catch (error) {
-      spinner.fail('Failed to load addons');
-      display.error((error as Error).message);
-      process.exit(1);
-    }
-  }
-
-  const confirmAddon = await prompts.confirm({
-    message: `Subscribe to ${selectedAddonName || 'this addon'}?`,
-    initial: true,
-  });
-  if (!confirmAddon) {
-    display.info('Cancelled');
-    return;
-  }
-
+  const target = requireTarget(options);
+  const { json } = options;
+  let quantityOption: number | undefined;
   try {
-    spinner.start('Subscribing to addon...');
-    const result = await addProjectAddonSubscription(projectId, addonId!, priceId!);
-    spinner.succeed(result.message || 'Successfully subscribed to addon');
+    if (options.quantity !== undefined) quantityOption = parseQuantity(options.quantity);
   } catch (error) {
-    spinner.fail('Failed to subscribe to addon');
-    const msg = (error as Error).message;
-    display.error(msg);
-    if (msg.includes('not setup')) {
-      console.log();
-      await showBillingLink('setup');
-    }
-    process.exit(1);
+    failPurchase((error as Error).message, { json });
   }
+
+  let addons: Addon[];
+  let billed: Billed;
+  try {
+    spinner.start('Loading addons...');
+    [addons, billed] = await Promise.all([fetchAddons(target), getBilled(target)]);
+    spinner.clear();
+  } catch (error) {
+    failPurchase(`Failed to load addons: ${(error as Error).message}`, { json });
+  }
+
+  let addon: Addon;
+  let { priceId } = options;
+  if (options.addonId) {
+    const match = addons.find(({ id }) => id === options.addonId);
+    if (!match) {
+      failPurchase(`No addon has the ID "${options.addonId}". \`cosmic billing addons list --json\` shows them.`, { json });
+    }
+    addon = match;
+  } else if (json) {
+    failPurchase('Pass --addon-id with --json. `cosmic billing addons list --json` shows them.', { json });
+  } else {
+    const picked = await pickAddon(target, addons, billed);
+    if ('purchase' in picked) {
+      return buyAddon(picked.purchase, options);
+    }
+    addon = picked.addon;
+    priceId = picked.priceId;
+  }
+
+  if (addon.is_additional) {
+    if (json && quantityOption === undefined) {
+      failPurchase(`Pass --quantity to set ${addon.name}. It has ${currentQuantity(addon, billed)} now.`, { json });
+    }
+    const quantity =
+      quantityOption ??
+      (await prompts.number({
+        message: 'Quantity (0 to cancel):',
+        initial: currentQuantity(addon, billed) || 1,
+        min: 0,
+      }));
+    const change = quantityPurchase(target, addon, billed, quantity);
+    if (!change) {
+      failPurchase(`${addon.name} can't be changed from the CLI yet.`, {
+        json,
+        billingUrl: billingPage(target),
+      });
+    }
+    return buyAddon(change, options);
+  }
+
+  if (quantityOption !== undefined) {
+    failPurchase(`${addon.name} doesn't take a quantity.`, { json });
+  }
+
+  const prices = Object.entries(addon.pricing || {});
+  // With one price there is nothing to choose
+  const price = priceId
+    ? prices.find(([, { id }]) => id === priceId)
+    : prices.length === 1
+      ? prices[0]
+      : undefined;
+  if (!price) {
+    const available = prices.map(([interval, { id }]) => `${id} (${interval}ly)`).join(', ');
+    failPurchase(`Pass --price-id for ${addon.name}: ${available || 'it has no prices'}.`, { json });
+  }
+
+  const [interval, { id: chosen }] = price;
+  const change = { type: 'addon' as const, addon_id: addon.id, price_id: chosen };
+  await buyAddon(
+    {
+      target,
+      label: `${addon.name} (${interval}ly)`,
+      change,
+      // Changing between monthly and yearly uses the card it is billed to.
+      link: addon.is_subscribed ? undefined : change,
+      apply: () => addAddonSubscription(target, addon.id, chosen),
+    },
+    options
+  );
 }
 
 /**
@@ -528,10 +984,10 @@ async function subscribeAddon(options: {
  */
 async function cancelAddon(
   addonId: string,
-  options: { force?: boolean }
+  options: TargetOptions & { force?: boolean }
 ): Promise<void> {
   requireAuth();
-  const projectId = requireProject();
+  const target = requireTarget(options);
 
   if (!options.force) {
     const confirmed = await prompts.confirm({
@@ -546,7 +1002,7 @@ async function cancelAddon(
 
   try {
     spinner.start('Cancelling addon...');
-    const result = await cancelProjectAddonSubscription(projectId, addonId);
+    const result = await cancelAddonSubscription(target, addonId);
     spinner.succeed(result.message || 'Successfully cancelled addon');
   } catch (error) {
     spinner.fail('Failed to cancel addon');
@@ -702,6 +1158,16 @@ async function openBillingPage(): Promise<void> {
  * Create billing commands
  */
 export function createBillingCommands(program: Command): void {
+  program
+    .command('upgrade [plan]')
+    .description('Upgrade the project or workspace plan with the card on file or a payment link')
+    .option('--yearly', 'Pay yearly instead of monthly')
+    .option('--price-id <priceId>', 'Stripe price ID, instead of a plan name')
+    .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--workspace', 'Use the current workspace instead of the project')
+    .option('--json', 'Output as JSON')
+    .action(upgradePlan);
+
   const billingCmd = program
     .command('billing')
     .description('Manage billing, plans, and addons');
@@ -725,6 +1191,23 @@ export function createBillingCommands(program: Command): void {
     .description('Open Stripe billing portal in browser')
     .action(openPortal);
 
+  billingCmd
+    .command('buy-tokens')
+    .description('Buy AI tokens with the card on file or a payment link')
+    .option('--pack <pack>', 'Token pack name or ID')
+    .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--workspace', 'Use the current workspace instead of the project')
+    .option('--json', 'Output as JSON')
+    .action(buyTokens);
+
+  billingCmd
+    .command('payment <id>')
+    .description('Check whether a payment link has been paid')
+    .option('--wait', 'Wait up to 15 minutes for the payment')
+    .option('--workspace', 'Use the current workspace instead of the project')
+    .option('--json', 'Output as JSON')
+    .action(checkPayment);
+
   // Plans
   const plansCmd = billingCmd
     .command('plans')
@@ -734,6 +1217,7 @@ export function createBillingCommands(program: Command): void {
     .command('list')
     .alias('ls')
     .description('List available plans')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(listPlans);
 
@@ -760,6 +1244,7 @@ export function createBillingCommands(program: Command): void {
     .command('list')
     .alias('ls')
     .description('List available addons')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(listAddons);
 
@@ -769,7 +1254,9 @@ export function createBillingCommands(program: Command): void {
     .description('Subscribe to an addon')
     .option('--addon-id <addonId>', 'Stripe addon/product ID')
     .option('--price-id <priceId>', 'Stripe price ID')
-    .option('-q, --quantity <number>', 'Quantity (for per-unit addons)')
+    .option('-q, --quantity <number>', 'Total quantity for per-unit addons (0 to cancel)')
+    .option('--link', 'Create a payment link instead of charging the card on file')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('--json', 'Output as JSON')
     .action(subscribeAddon);
 
@@ -777,6 +1264,7 @@ export function createBillingCommands(program: Command): void {
     .command('cancel <addonId>')
     .alias('rm')
     .description('Cancel an addon subscription')
+    .option('--workspace', 'Use the current workspace instead of the project')
     .option('-f, --force', 'Skip confirmation')
     .action(cancelAddon);
 }

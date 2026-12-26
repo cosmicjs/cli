@@ -229,7 +229,7 @@ cosmic logout
 
 ### `cosmic whoami`
 
-Show current authenticated user.
+Show the current login and check it with the server. Exits 1 if the login was rejected.
 
 ```bash
 cosmic whoami
@@ -736,7 +736,7 @@ cosmic media folders delete <slug> --force   # Skip confirmation
 
 ## Billing
 
-Manage project billing, plans, addons, and usage. Requires a project to be selected (use `cosmic cd` to navigate to a project).
+Manage project billing, plans, addons, and usage. Commands use the current project (set it with `cosmic cd`). Where a command takes `--workspace`, it bills the current workspace instead (set it with `cosmic use`).
 
 ### `cosmic billing usage`
 
@@ -760,6 +760,67 @@ Open the Stripe billing portal in your browser to manage payment methods, view i
 cosmic billing portal
 ```
 
+### `cosmic upgrade`
+
+Upgrade the project's or workspace's plan. In a terminal, it shows the charge and asks before charging the card on file. With no usable card, or with `--link`, it creates a Stripe payment link, waits for the payment, and confirms.
+
+```bash
+cosmic upgrade                               # Pick a plan
+cosmic upgrade team
+cosmic upgrade team --yearly
+cosmic upgrade team --link                   # Pay on Stripe's page instead
+cosmic upgrade team --json                   # Return a payment link, charge nothing
+cosmic upgrade small --workspace             # Upgrade the current workspace
+```
+
+**Options:**
+| Option | Description |
+|--------|-------------|
+| `--yearly` | Pay yearly instead of monthly |
+| `--price-id <priceId>` | Stripe price ID, instead of a plan name |
+| `--link` | Create a payment link instead of charging the card on file |
+| `--workspace` | Use the current workspace instead of the project |
+| `--json` | Output as JSON |
+
+If you already have a plan, a link charges the difference until it renews, and the plan changes once it is paid. The card on file puts that difference on your next invoice instead. A link can't move to a cheaper plan or switch between monthly and yearly. Use the card on file for those.
+
+### `cosmic billing buy-tokens`
+
+Buy a pack of AI tokens for the project or workspace. Works like `cosmic upgrade`.
+
+```bash
+cosmic billing buy-tokens                    # Pick a pack
+cosmic billing buy-tokens --pack "10M Token Pack"
+cosmic billing buy-tokens --pack "10M Token Pack" --link
+```
+
+**Options:**
+| Option | Description |
+|--------|-------------|
+| `--pack <pack>` | Token pack name or ID |
+| `--link` | Create a payment link instead of charging the card on file |
+| `--workspace` | Use the current workspace instead of the project |
+| `--json` | Output as JSON |
+
+### `cosmic billing payment`
+
+Check whether a payment link has been paid.
+
+```bash
+cosmic billing payment <id>
+cosmic billing payment <id> --wait --json    # Wait up to 15 minutes
+cosmic billing payment <id> --workspace      # A link for the current workspace
+```
+
+| Status | Meaning |
+|--------|---------|
+| `open` | Not paid yet |
+| `processing` | Paid, not applied yet |
+| `applied` | Paid, and the project or workspace has what was bought |
+| `expired` | Not paid in time, or replaced by a newer link |
+| `refunded` | Paid, but it could not be used, for example because the plan was bought another way first, so the payment was refunded |
+| `canceled` | Paid, and what it bought has since been cancelled |
+
 ### Plans
 
 #### `cosmic billing plans list`
@@ -775,16 +836,18 @@ cosmic billing plans list --json
 **Options:**
 | Option | Description |
 |--------|-------------|
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 #### `cosmic billing plans subscribe`
 
-Subscribe to a plan. Shows an interactive plan picker if no price ID is provided. Requires confirmation before proceeding.
+Subscribe to a plan. Shows an interactive plan picker if no price ID is provided. Shows what is due today and what comes next, then asks before charging the card on file. See [Paying from scripts and agents](#paying-from-scripts-and-agents).
 
 ```bash
 cosmic billing plans subscribe
 cosmic billing plans upgrade                 # Alias
 cosmic billing plans subscribe --price-id price_123abc
+cosmic billing plans subscribe --price-id price_123abc --json --yes
 ```
 
 **Options:**
@@ -822,17 +885,20 @@ cosmic billing addons list --json
 **Options:**
 | Option | Description |
 |--------|-------------|
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 #### `cosmic billing addons subscribe`
 
-Subscribe to an addon. Shows an interactive picker with current subscription status if no IDs are provided. Quantity-based addons (additional users, buckets, AI tokens) prompt for quantity and default to the current value. AI input and output tokens are managed together in a single form. All purchases require confirmation before proceeding.
+Subscribe to an addon. Shows an interactive picker with current subscription status if no IDs are provided. Quantity-based addons (additional users, buckets, AI tokens) prompt for quantity and default to the current value. AI input and output tokens are managed together in a single form. All purchases require confirmation before proceeding. With no usable card, or with `--link`, it creates a Stripe payment link. A link can only start an addon, not change the quantity of one you have.
 
 ```bash
 cosmic billing addons subscribe
 cosmic billing addons add                    # Alias
 cosmic billing addons subscribe --addon-id prod_123 --price-id price_456
-cosmic billing addons subscribe -q 5        # Set quantity for per-unit addons
+cosmic billing addons subscribe --addon-id prod_123 -q 5   # Set the total for a per-unit addon
+cosmic billing addons subscribe --addon-id prod_123 -q 5 --link
+cosmic billing addons subscribe --workspace  # Addons for the current workspace
 ```
 
 **Options:**
@@ -841,6 +907,8 @@ cosmic billing addons subscribe -q 5        # Set quantity for per-unit addons
 | `--addon-id <addonId>` | Stripe addon/product ID |
 | `--price-id <priceId>` | Stripe price ID |
 | `-q, --quantity <number>` | Quantity for per-unit addons (prompted if not provided) |
+| `--link` | Create a payment link instead of charging the card on file |
+| `--workspace` | Use the current workspace instead of the project |
 | `--json` | Output as JSON |
 
 #### `cosmic billing addons cancel`
@@ -856,7 +924,38 @@ cosmic billing addons cancel <addonId> --force
 **Options:**
 | Option | Description |
 |--------|-------------|
+| `--workspace` | Use the current workspace instead of the project |
 | `-f, --force` | Skip confirmation |
+
+### Paying from scripts and agents
+
+**With a payment link.** `cosmic upgrade` and `cosmic billing buy-tokens` create a link and charge nothing unless you pass `--yes`. `cosmic billing addons subscribe` does with `--link`. Send `payment_url` to the account owner, then run `check_command`. Anyone with the link can pay it, without a Cosmic login. It works for up to 24 hours, and creating another link for the same thing replaces it.
+
+```json
+{
+  "status": "payment_required",
+  "id": "cs_...",
+  "payment_url": "https://checkout.stripe.com/...",
+  "expires_at": "2026-12-26T18:00:00.000Z",
+  "charge": { "due_today": 299, "recurring_amount": 299, "interval": "month" },
+  "check_command": "cosmic billing payment cs_... --json"
+}
+```
+
+With `--yes` and no `--link`, all three charge the card on file. If there is no usable card, or the token's billing permission is set to ask, they return a link instead.
+
+**With the card on file.** `plans subscribe` and `addons subscribe` always work out the charge first. If that fails, nothing is bought. With `--json`, pass the IDs as options, and `--yes` to approve the charge.
+
+| Result | Exit code | JSON |
+|--------|-----------|------|
+| Bought | 0 | `status: "applied"`, `message`, `charge` |
+| The bank needs the cardholder to confirm | 0 | `status: "payment_required"`, `message`, `payment_url`, `charge` |
+| `--yes` is missing | 1 | `error.code: "confirmation_required"`, `charge` |
+| No card on file, or it was declined, and a link can't be used | 1 | `error.code: "card_required"`, `billing_url` |
+
+With `payment_required`, nothing has changed yet. Send `payment_url` to the cardholder rather than running the command again, which would replace that payment with a new one.
+
+`-q` sets the total, not the number to add, and `0` cancels. AI token quantities are in millions, and setting input or output tokens leaves the other as it is.
 
 ### `cosmic billing open`
 

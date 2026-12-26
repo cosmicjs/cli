@@ -10,6 +10,7 @@ import { getWorkersUrl } from '../../config/store.js';
 import { isProjectTokenMode } from '../../auth/projectToken.js';
 import { CLI_VERSION } from '../../version.js';
 import type { AIModel, AITextRequest, AITextResponse, Media } from '../../types.js';
+import { apiErrorMessage } from '../../utils/apiError.js';
 
 function requireSDK(bucketSlug: string) {
   const sdk = getSDKClient(bucketSlug);
@@ -269,7 +270,7 @@ export async function streamingChat(options: StreamingChatOptions): Promise<{ te
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      const errMessage = (errorData as { message?: string }).message || `HTTP error: ${response.status}`;
+      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
       const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
       err.status = response.status;
       if ((errorData as { error?: string }).error) {
@@ -404,6 +405,8 @@ export interface RepositoryUpdateResult {
   text: string;
   requestId?: string;
   envVarsPending?: boolean;
+  /** The update needs new content in the bucket before it can be deployed */
+  contentPending?: boolean;
   envVars?: EnvVarFromBackend[];
   pendingOperations?: RepositoryPendingOperations;
 }
@@ -465,6 +468,8 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
   let envVarsPending = false;
   let detectedEnvVars: EnvVarFromBackend[] | undefined;
   let pendingOperations: RepositoryPendingOperations | undefined;
+  let contentPending = false;
+  let streamError: string | undefined;
 
   try {
     const response = await fetch(endpoint, {
@@ -475,7 +480,7 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      const errMessage = (errorData as { message?: string }).message || `HTTP error: ${response.status}`;
+      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
       const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
       err.status = response.status;
       if ((errorData as { error?: string }).error) {
@@ -525,6 +530,14 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
               if (textContent) {
                 fullText += textContent;
                 onChunk?.(textContent);
+              }
+
+              // The backend reports failures inside the stream, with a 200 status
+              if (data.stage === 'error') {
+                streamError = data.message || data.details?.error || 'Repository update failed';
+              }
+              if (data.content_pending || data.details?.content_pending) {
+                contentPending = true;
               }
 
               // Track env_vars_pending and pending_operations from backend
@@ -594,10 +607,13 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
       }
     }
 
+    if (streamError && !pendingOperations) throw new Error(streamError);
+
     onComplete?.(fullText, requestId);
     return {
       text: fullText,
       requestId,
+      contentPending,
       envVarsPending,
       envVars: detectedEnvVars,
       pendingOperations,

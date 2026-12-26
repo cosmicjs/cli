@@ -1,5 +1,46 @@
 # @cosmicjs/cli
 
+## 1.19.0
+
+### Minor Changes
+
+- 02ba277: `cosmic upgrade --link` now works when you already have a plan. The link charges the difference until the plan renews, and the plan changes once it is paid. With `--json` and no `--yes`, `cosmic upgrade` returns a link for an existing plan too, instead of asking for confirmation.
+
+## 1.18.1
+
+### Patch Changes
+
+- 891159c: Plan-limit errors now end with the command that lifts the limit, for example `cosmic upgrade` or `cosmic billing buy-tokens`. The out-of-tokens message also names the right commands: it used to suggest `cosmic billing plans upgrade`, which does not exist.
+
+## 1.18.0
+
+### Minor Changes
+
+- 4447a0f: Payment links for add-ons and workspaces. `cosmic billing addons subscribe --link` creates a Stripe link for an add-on, and so does buying one with no card on file. Add `--workspace` to `cosmic upgrade`, `buy-tokens`, `payment`, `plans list`, or an `addons` command to bill the current workspace instead of the project.
+
+## 1.17.0
+
+### Minor Changes
+
+- 2616e1c: Upgrade a plan or buy AI tokens without the dashboard. `cosmic upgrade` and `cosmic billing buy-tokens` charge the card on file, or create a Stripe payment link that anyone can pay. With `--json` and no `--yes` they return a link and charge nothing, so an agent can send it to the account owner. `cosmic billing payment <id>` checks whether it was paid.
+
+## 1.16.1
+
+### Patch Changes
+
+- ad6c3a5: Keep your login when running agent commands. `agent-status` and `agent-verify` no longer replace an account token or email login with an agent session, and `agent-use` replaces it only when it belongs to a different account. `whoami` now checks the login with the server and exits 1 if it was rejected.
+- a61972d: `cosmic update` now commits the changes it generates. Before, ordinary edits were prepared but never committed, and the CLI then waited five minutes for a deployment that could not arrive. It also shows errors from the server, such as a token limit, and follows the deployment of the right Vercel project.
+
+## 1.16.0
+
+### Minor Changes
+
+- 9f4eced: Buying a plan or add-on now shows what is due today and what comes next before it charges the card.
+  - A payment the bank needs to confirm prints Stripe's payment link instead of reporting success.
+  - A missing or declined card prints a link to the project's billing page.
+  - `billing plans subscribe` and `billing addons subscribe` support `--json`. It needs the IDs as options and `--yes` to approve the charge.
+  - `billing addons subscribe --addon-id <id> -q <n>` sets the quantity for team members, buckets, objects, and AI tokens. The quantity was ignored before.
+
 ## 1.15.0
 
 ### Minor Changes

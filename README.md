@@ -147,10 +147,12 @@ Add `--json` to `agent-signup`, `agent-verify`, or `agent-status` for output a s
 `agent-signup` stores three credentials in `~/.cosmic/credentials.json`:
 
 - **`agent_key`** (`agk_...`): durable credential for `agent-verify` / `agent-status`.
-- **`access_token`** (user JWT): drives `cosmic whoami`, `cosmic types create`, and every other Dashboard API command. 14 days unclaimed, 90 days verified. Auto-revoked when the human claims the bucket, so run `cosmic login` after that.
+- **`access_token`** (user JWT): drives `cosmic whoami`, `cosmic types create`, and every other Dashboard API command. 14 days unclaimed, 90 days verified. Auto-revoked when the human claims the bucket or sets a password. After that, run `cosmic login` for account commands; the bucket keys still work.
 - **bucket `read_key` / `write_key`**: scoped to the bucket itself; used by the SDK and survive claim.
 
 Unclaimed agent buckets are auto-deleted after 14 days, so plan to verify within that window. `cosmic whoami` clearly labels an active agent session and shows the project + bucket it points at.
+
+`agent-status` and `agent-verify` keep an account token or email login that is already saved. `agent-use` keeps it if it belongs to the same account and changes only the active bucket. Otherwise it switches to the agent session and says which login it replaced.
 
 ### Personal Access Token
 
@@ -326,13 +328,18 @@ cosmic media folders delete <slug>            # Delete folder
 cosmic billing usage                          # Show project usage statistics
 cosmic billing open                           # Open billing page in browser
 cosmic billing portal                         # Open Stripe billing portal in browser
+cosmic upgrade                                # Upgrade the plan with the card on file or a payment link
+cosmic billing buy-tokens                     # Buy AI tokens with the card on file or a payment link
+cosmic billing payment <id>                   # Check whether a payment link has been paid
 cosmic billing plans list                     # List available plans with pricing
-cosmic billing plans subscribe                # Subscribe to a plan (interactive, with confirmation)
+cosmic billing plans subscribe                # Subscribe to a plan (shows the charge, then confirms)
 cosmic billing plans cancel                   # Cancel plan subscription
 cosmic billing addons list                    # List addons with current quantities
-cosmic billing addons subscribe               # Subscribe/update addons (interactive, with confirmation)
+cosmic billing addons subscribe               # Subscribe/update addons (shows the charge, then confirms)
 cosmic billing addons cancel <addonId>        # Cancel addon subscription
 ```
+
+> Add `--workspace` to `upgrade`, `buy-tokens`, `payment`, `plans list`, or an `addons` command to bill the current workspace. Add `--link` to `upgrade`, `buy-tokens`, or `addons subscribe` to pay on Stripe's page.
 
 > Quantity-based addons (users, buckets, AI tokens) are handled through `addons subscribe` -- it prompts for quantities, defaults to current values, and manages AI input/output tokens together.
 
