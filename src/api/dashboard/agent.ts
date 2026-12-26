@@ -53,6 +53,10 @@ export interface AgentVerifyResponse {
   claim_status: string;
   access_token?: string;
   limits: null;
+  /** Single-use link the human opens to set a password and reach the project.
+   * Optional so the CLI keeps working against an older API. */
+  dashboard_url?: string;
+  dashboard_url_expires_at?: string;
 }
 
 export interface AgentStatusResponse {

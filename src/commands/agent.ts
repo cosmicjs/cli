@@ -241,7 +241,7 @@ async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
       `When the human gives you the code, run ${chalk.cyan('cosmic agent-verify <code>')}.`,
     );
     display.info(
-      `Or have the human visit ${chalk.cyan(result.claim_url)} to claim from the dashboard.`,
+      `The same email has a button that opens the dashboard. If it never arrives, the human can sign up at ${chalk.cyan(result.claim_url)}.`,
     );
   } catch (error) {
     spinner.fail('Agent signup failed');
@@ -307,12 +307,33 @@ async function agentVerifyCommand(
     }
 
     if (options.json) {
-      display.json({ auth_type: result.auth_type, claim_status: result.claim_status });
+      display.json({
+        auth_type: result.auth_type,
+        claim_status: result.claim_status,
+        ...(result.dashboard_url && {
+          dashboard_url: result.dashboard_url,
+          dashboard_url_expires_at: result.dashboard_url_expires_at,
+        }),
+      });
       return;
     }
 
     display.newline();
     display.info('The bucket is now on standard free-tier limits.');
+    if (result.dashboard_url) {
+      display.newline();
+      display.header('Open your dashboard');
+      // Printed raw on its own line so it stays clickable and easy to copy.
+      console.log(result.dashboard_url);
+      display.newline();
+      display.info(
+        'Set a name and password there to go straight to your project. The link works once and expires in 24 hours.',
+      );
+      display.info(
+        `Setting a password ends this CLI session. Run ${chalk.cyan('cosmic login')} afterwards for account commands. The bucket keys keep working.`,
+      );
+      display.newline();
+    }
     display.info(
       `Run ${chalk.cyan('cosmic agent-status')} to see current plan and quotas.`,
     );
