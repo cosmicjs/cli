@@ -1015,7 +1015,7 @@ export function createAgentsCommands(program: Command): void {
     .command('create')
     .alias('add')
     .description('Create a new agent')
-    .requiredOption('-t, --type <type>', 'Agent type (team, content, code/repo/repository, computer_use)')
+    .option('-t, --type <type>', 'Agent type (default: team; older types content, code/repo/repository, computer_use still work)', 'team')
     .option('-n, --name <name>', 'Agent name')
     .option('-p, --prompt <prompt>', 'Agent prompt')
     .option('-m, --model <model>', 'AI model (default: opus-5.6 for team/content/repo, haiku-5.5 for computer_use)')
