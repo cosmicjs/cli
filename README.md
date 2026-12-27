@@ -125,6 +125,16 @@ cosmic objects save-draft OBJECT_ID --title "New title" --json
 
 The published object stays live until someone publishes the draft.
 
+**Invite a teammate**
+
+```bash
+cosmic team list --json
+cosmic team add editor@example.com --role user --bucket-role editor --json
+cosmic team add writer@example.com --role user --bucket-role contributor --object-types posts --draft-only --json
+```
+
+`--role user` needs `--bucket-role`. The current bucket is used unless you pass `--bucket`. Admin and manager invites only need `--role`.
+
 **Hit a limit and get a payment link**
 
 ```bash
