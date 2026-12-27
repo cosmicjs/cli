@@ -7,6 +7,7 @@ Complete command reference for the Cosmic CLI. For a quick overview, see the [RE
 - [Interactive Shell](#interactive-shell)
 - [Global Options](#global-options)
 - [Authentication](#authentication)
+- [Agent signup](#agent-signup)
 - [Context & Navigation](#context--navigation)
 - [Objects](#objects)
 - [Types](#types)
@@ -237,6 +238,65 @@ Show the current login and check it with the server. Exits 1 if the login was re
 
 ```bash
 cosmic whoami
+```
+
+---
+
+## Agent signup
+
+Use these commands when the human has no Cosmic account. Pass `--json` so an agent can read the result. After `agent-signup`, content commands already target the new bucket.
+
+### `cosmic agent-signup`
+
+Create an unclaimed project tied to a human email. Cosmic emails a 6-digit code.
+
+```bash
+cosmic agent-signup --email tony@example.com --project "Recipe Blog" --agent-id my-agent --json
+```
+
+| Flag | Description |
+|---|---|
+| `-e, --email <email>` | Human email. Ask the user; do not invent one |
+| `-p, --project <name>` | Project name |
+| `--agent-id <id>` | Calling agent platform |
+| `--client <client>` | Optional client identifier |
+| `--prompt-hint <text>` | Optional summary of what the human asked for |
+| `--json` | Print the full signup response, including bucket keys |
+
+The JSON includes `agent_key` and `bucket.slug`, `bucket.read_key`, and `bucket.write_key`. Unclaimed projects are deleted after 14 days. On `user_already_exists`, stop and ask the human to log in.
+
+### `cosmic agent-verify`
+
+Submit the 6-digit code. Lifts restricted-mode limits.
+
+```bash
+cosmic agent-verify 123456 --json
+```
+
+The JSON includes `dashboard_url`. Give that link to the human. Do not open it yourself. It works once and expires in 24 hours.
+
+### `cosmic agent-status`
+
+Show claim status, plan, and remaining limits.
+
+```bash
+cosmic agent-status --json
+```
+
+### `cosmic agent-use`
+
+Switch the CLI back to the bucket created by the latest `agent-signup`.
+
+```bash
+cosmic agent-use --json
+```
+
+### `cosmic agent-keys`
+
+Print the stored bucket keys and `agent_key`.
+
+```bash
+cosmic agent-keys --json
 ```
 
 ---
