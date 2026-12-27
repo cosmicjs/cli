@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.25.1
+
+### Patch Changes
+
+- bed3611: Document the agent signup commands and add keywords so agents can find the CLI.
+
 ## 1.25.0
 
 ### Minor Changes
