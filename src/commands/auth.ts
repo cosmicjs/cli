@@ -11,6 +11,8 @@ import {
   resendVerificationEmail as authResendVerification,
   authenticateWithPassword,
   authenticateWithToken,
+  startBrowserLogin,
+  pollBrowserLogin,
   authenticateWithBucketKeys,
   clearOtherAccountState,
   logout as authLogout,
@@ -118,6 +120,7 @@ async function login(options: {
   token?: string;
   projectToken?: string;
   bucket?: string;
+  passwordLogin?: boolean;
 }): Promise<void> {
   // Project token login: content commands only
   if (options.projectToken) {
@@ -160,8 +163,10 @@ async function login(options: {
     return;
   }
 
-  // Check if already logged in
-  // Passing both credentials already answers whether to log in again
+  const usePassword = Boolean(
+    options.passwordLogin || options.email || options.password
+  );
+
   if (isAuthenticated() && !(options.email && options.password)) {
     const user = getCurrentUser();
     if (user) {
@@ -175,6 +180,36 @@ async function login(options: {
       }
     }
   }
+
+  if (!usePassword) {
+    try {
+      spinner.start('Starting browser login...');
+      const device = await startBrowserLogin();
+      spinner.stop();
+      display.newline();
+      display.info(`Your code is ${chalk.cyan(device.user_code)}`);
+      display.info(`Open ${chalk.cyan(device.verification_uri_complete)}`);
+      display.info('Approve the login in the browser. Waiting...');
+      await open(device.verification_uri_complete);
+      spinner.start('Waiting for approval...');
+      const result = await pollBrowserLogin(device);
+      clearOtherAccountState(previousEmail);
+      spinner.succeed(`Logged in as ${chalk.cyan(result.user.email)}`);
+      display.newline();
+      display.info(
+        `You are in the default workspace. Use ${chalk.cyan('cosmic ls')} to see what's here.`
+      );
+    } catch (error) {
+      spinner.fail('Browser login failed');
+      display.error((error as Error).message);
+      process.exit(1);
+    }
+    return;
+  }
+
+  display.warning(
+    'Password login is deprecated. Use cosmic login to sign in with the browser.'
+  );
 
   // Get email
   const email =
@@ -461,6 +496,7 @@ export function createAuthCommands(program: Command): void {
     .description('Authenticate with Cosmic')
     .option('-e, --email <email>', 'Email address')
     .option('-p, --password <password>', 'Password')
+    .option('--password-login', 'Log in with email and password instead of the browser')
     .option('-t, --token <token>', 'Account Token (cos_...)')
     .option(
       '--project-token <token>',
