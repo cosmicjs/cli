@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.25.0
+
+### Minor Changes
+
+- 5649611: `cosmic login` opens the browser and waits for approval. `--password-login` keeps the email and password prompt, with a warning.
+
 ## 1.24.0
 
 ### Minor Changes
