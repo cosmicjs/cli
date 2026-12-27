@@ -208,6 +208,7 @@ async function createObject(options: {
   content?: string;
   status?: string;
   metadata?: string;
+  thumbnail?: string;
   triggerWebhook?: boolean;
   json?: boolean;
 }): Promise<void> {
@@ -251,6 +252,7 @@ async function createObject(options: {
       }
     }
 
+    if (options.thumbnail) objectData.thumbnail = options.thumbnail;
     if (options.triggerWebhook) objectData.trigger_webhook = true;
 
     const result = await sdk.objects.insertOne(objectData);
@@ -287,6 +289,7 @@ async function updateObject(
     content?: string;
     status?: string;
     metadata?: string;
+    thumbnail?: string;
     triggerWebhook?: boolean;
     json?: boolean;
   }
@@ -308,6 +311,7 @@ async function updateObject(
     if (options.slug) data.slug = options.slug;
     if (options.content) data.content = options.content;
     if (options.status) data.status = options.status;
+    if (options.thumbnail) data.thumbnail = options.thumbnail;
 
     if (options.metadata) {
       try {
@@ -676,6 +680,7 @@ export function createObjectsCommands(program: Command): void {
     .option('--content <content>', 'Object content')
     .option('--status <status>', 'Object status (published, draft)', 'draft')
     .option('--metadata <json>', 'Object metadata as JSON')
+    .option('--thumbnail <name>', 'Media name for the built-in thumbnail')
     .option('--trigger-webhook', 'Send this change to matching webhooks')
     .option('--json', 'Output as JSON')
     .action(createObject);
@@ -689,6 +694,7 @@ export function createObjectsCommands(program: Command): void {
     .option('--content <content>', 'New content')
     .option('--status <status>', 'New status')
     .option('--metadata <json>', 'New metadata as JSON')
+    .option('--thumbnail <name>', 'Media name for the built-in thumbnail')
     .option('--trigger-webhook', 'Send this change to matching webhooks')
     .option('--json', 'Output as JSON')
     .action(updateObject);

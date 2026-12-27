@@ -90,7 +90,7 @@ cosmic deploy start REPOSITORY_ID --watch --yes
 | Human at a terminal | `cosmic login` | Opens the browser. `--password-login` still asks for email and password |
 | Script or CI, account work | `cosmic login --token cos_...` or `COSMIC_TOKEN` | Account Token scopes |
 | Agent or CI, content work | `COSMIC_PROJECT_TOKEN` and `COSMIC_BUCKET_SLUG` | The token's bucket, actions, and types |
-| Quick bucket access | `cosmic use --bucket=SLUG --read-key=... --write-key=...` | That bucket |
+| Quick bucket access | `cosmic use --bucket=SLUG --read-key=... --write-key=...` | Objects, types, media, and AI in that bucket |
 
 `cosmic whoami` shows the current login. `cosmic logout` clears it.
 

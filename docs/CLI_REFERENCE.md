@@ -325,6 +325,8 @@ cosmic use --bucket=<slug>
 cosmic use --bucket=<slug> --read-key=<key> --write-key=<key>
 ```
 
+Bucket keys can run `objects` (including publish and unpublish), `types` (except duplicate), `media` list, get, upload, and delete, and AI generation through the content API. Account commands, media folders, `types duplicate`, and `cosmic models` still need `cosmic login`. An Account Token login uploads media with the bucket write key, because the dashboard upload route only accepts a user JWT. If a stored login is rejected and bucket keys are present, content commands retry with the keys.
+
 **Options:**
 | Option | Description |
 |--------|-------------|
@@ -468,6 +470,7 @@ Create a new object (interactive).
 cosmic objects create
 cosmic objects create --type=posts
 cosmic objects create --type=posts --title="My Post"
+cosmic objects create --type=posts --title="My Post" --thumbnail=hero.jpg
 ```
 
 **Options:**
@@ -479,6 +482,7 @@ cosmic objects create --type=posts --title="My Post"
 | `--status <status>` | Status (`published`, `draft`) |
 | `--content <content>` | Content/body text |
 | `--metadata <json>` | Metadata as JSON string |
+| `--thumbnail <name>` | Media `name` for the built-in thumbnail |
 | `--trigger-webhook` | Send this change to matching webhooks |
 | `--json` | Output as JSON |
 
@@ -489,6 +493,7 @@ Update an existing object.
 ```bash
 cosmic objects update <id> --title="New Title"
 cosmic objects update <id> --metadata='{"key":"value"}'
+cosmic objects update <id> --thumbnail=hero.jpg
 ```
 
 **Options:**
@@ -499,6 +504,7 @@ cosmic objects update <id> --metadata='{"key":"value"}'
 | `--status <status>` | New status |
 | `--content <content>` | New content |
 | `--metadata <json>` | New metadata (JSON) |
+| `--thumbnail <name>` | Media `name` for the built-in thumbnail |
 | `--trigger-webhook` | Send this change to matching webhooks |
 | `--json` | Output as JSON |
 
