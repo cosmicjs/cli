@@ -24,7 +24,15 @@
     "cli",
     "headless-cms",
     "ai",
-    "content-management"
+    "content-management",
+    "mcp",
+    "agents",
+    "ai-agents",
+    "agent",
+    "signup",
+    "claude",
+    "cursor",
+    "codex"
   ],
   "author": "Cosmic <support@cosmicjs.com>",
   "license": "MIT",
