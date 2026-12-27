@@ -8,6 +8,7 @@ import { get, post } from '../client.js';
 import { getSDKClient } from '../sdk.js';
 import { getWorkersUrl } from '../../config/store.js';
 import { isProjectTokenMode } from '../../auth/projectToken.js';
+import { withDashboardOrContentApi } from '../../auth/contentApi.js';
 import { CLI_VERSION } from '../../version.js';
 import type { AIModel, AITextRequest, AITextResponse, Media } from '../../types.js';
 import { apiErrorMessage } from '../../utils/apiError.js';
@@ -49,22 +50,26 @@ export async function generateText(
   bucketSlug: string,
   request: AITextRequest
 ): Promise<AITextResponse> {
-  if (isProjectTokenMode()) {
-    const prompt = textFromMessages(request);
-    if (!prompt) {
-      throw new Error('Either prompt or messages must be provided');
-    }
-    const result = await requireSDK(bucketSlug).ai.generateText({
-      prompt,
-      model: request.model,
-      max_tokens: request.max_tokens,
-    });
-    return result as AITextResponse;
-  }
-  const response = await post<AITextResponse>('/ai/chat', request, {
-    bucketSlug,
-  });
-  return response;
+  return withDashboardOrContentApi(
+    async () => {
+      const response = await post<AITextResponse>('/ai/chat', request, {
+        bucketSlug,
+      });
+      return response;
+    },
+    async () => {
+      const prompt = textFromMessages(request);
+      if (!prompt) {
+        throw new Error('Either prompt or messages must be provided');
+      }
+      const result = await requireSDK(bucketSlug).ai.generateText({
+        prompt,
+        model: request.model,
+        max_tokens: request.max_tokens,
+      });
+      return result as AITextResponse;
+    },
+  );
 }
 
 export async function generateImage(
