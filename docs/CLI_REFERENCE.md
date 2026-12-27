@@ -1668,13 +1668,21 @@ Add a team member to the project.
 cosmic team add user@example.com             # Interactive role selection
 cosmic team add user@example.com --role admin
 cosmic team add user@example.com -r manager
+cosmic team add user@example.com --role user --bucket-role editor
+cosmic team add user@example.com --role user --bucket-role contributor --object-types posts --draft-only
 ```
 
 **Options:**
 | Option | Description |
 |--------|-------------|
 | `-r, --role <role>` | Project role: `admin`, `manager`, `user` |
+| `--bucket-role <role>` | Bucket role when `--role` is `user`: `admin`, `developer`, `editor`, `contributor` |
+| `--bucket <slug>` | Bucket slug or id for a user invite. Defaults to the current bucket |
+| `--draft-only` | Restrict a user to drafts |
+| `--object-types <types>` | Object type slugs for a contributor, comma-separated |
 | `--json` | Output as JSON |
+
+`--role user` requires `--bucket-role`. Scripts that pass `--json` must also pass the bucket flags. The CLI does not grant Admin when those flags are missing.
 
 **Roles:**
 | Role | Description |
@@ -1683,19 +1691,31 @@ cosmic team add user@example.com -r manager
 | `manager` | Manage content and settings |
 | `user` | Content access based on bucket roles |
 
+**Bucket roles:**
+| Role | Description |
+|------|-------------|
+| `admin` | Full access to the bucket |
+| `developer` | Content and schema |
+| `editor` | Create and publish content |
+| `contributor` | Drafts for the object types in `--object-types` |
+
 ### `cosmic team update`
 
 Update a team member's role.
 
 ```bash
 cosmic team update <userId> --role admin
-cosmic team edit <userId> -r user            # Alias
+cosmic team edit <userId> -r user --bucket-role editor            # Alias
 ```
 
 **Options:**
 | Option | Description |
 |--------|-------------|
 | `-r, --role <role>` | New project role: `admin`, `manager`, `user` |
+| `--bucket-role <role>` | Bucket role when `--role` is `user`: `admin`, `developer`, `editor`, `contributor` |
+| `--bucket <slug>` | Bucket slug or id for a user role. Defaults to the current bucket |
+| `--draft-only` | Restrict a user to drafts |
+| `--object-types <types>` | Object type slugs for a contributor, comma-separated |
 | `--json` | Output as JSON |
 
 ### `cosmic team remove`
@@ -1712,6 +1732,7 @@ cosmic team remove <userId> --force          # Skip confirmation
 | Option | Description |
 |--------|-------------|
 | `-f, --force` | Skip confirmation |
+| `--json` | Output as JSON |
 
 ---
 
