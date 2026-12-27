@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.25.2
+
+### Patch Changes
+
+- cfa3261: Fix `team list` so it reads the API `users` array, and send `bucket_roles` when inviting or updating a project user.
+
 ## 1.25.1
 
 ### Patch Changes
