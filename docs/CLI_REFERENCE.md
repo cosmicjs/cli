@@ -14,6 +14,7 @@ Complete command reference for the Cosmic CLI. For a quick overview, see the [RE
 - [Media](#media)
 - [Media Folders](#media-folders)
 - [Billing](#billing)
+- [Insights](#insights)
 - [Repositories](#repositories)
 - [Deployments](#deployments)
 - [Webhooks](#webhooks)
@@ -820,6 +821,39 @@ cosmic media folders delete <slug> --force   # Skip confirmation
 | Option | Description |
 |--------|-------------|
 | `-f, --force` | Skip confirmation |
+
+---
+
+## Insights
+
+Read Cosmic Insights website analytics for a project. Needs a login or an account token with analytics read access. Project tokens and bucket keys cannot read Insights.
+
+The project is `--project`, then the selected project. With neither, a terminal asks, and `--json` returns an error that lists your projects. Dates are UTC. The default range is the last 7 days, including today.
+
+```bash
+cosmic insights                               # Totals, top pages, and top sources
+cosmic insights --today                       # Today only
+cosmic insights --days 30                     # The last 30 days
+cosmic insights --start 2026-12-01 --end 2026-12-15
+cosmic insights pages --limit 20              # Top pages, with bounce rate
+cosmic insights sources                       # Sources, mediums, and campaigns
+cosmic insights events                        # Custom events, conversions, and revenue
+cosmic insights --project "My Site" --json    # Another project, without changing context
+cosmic insights --bucket my-bucket            # Only traffic tagged with one bucket
+```
+
+| Option | Description |
+|--------|-------------|
+| `--project <id\|title>` | Project to report on (default: the selected project) |
+| `--bucket <slug>` | Only traffic tagged with this bucket |
+| `--today` | Today only |
+| `--days <n>` | The last n days, including today |
+| `--start <date>` | First day, `YYYY-MM-DD` |
+| `--end <date>` | Last day, `YYYY-MM-DD` |
+| `--limit <n>` | Maximum rows |
+| `--json` | Output as JSON |
+
+Visitors are counted once per UTC day, so a range total adds up daily visitors.
 
 ---
 

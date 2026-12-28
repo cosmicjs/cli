@@ -24,6 +24,7 @@ import { createBillingCommands } from './commands/billing.js';
 import { createShellCommand } from './commands/shell.js';
 import { createTokenCommands } from './commands/token.js';
 import { createApiCommands } from './commands/api.js';
+import { createInsightsCommands } from './commands/insights.js';
 import { isAssumeYes, setAssumeYes } from './utils/prompts.js';
 import { startChat } from './chat/repl.js';
 import { isAuthenticated } from './config/store.js';
@@ -66,6 +67,7 @@ export function createProgram(): Command {
   createBillingCommands(program);
   createTokenCommands(program);
   createApiCommands(program);
+  createInsightsCommands(program);
   createShellCommand(program);
 
   // Add chat command (interactive mode)
