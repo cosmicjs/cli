@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.27.0
+
+### Minor Changes
+
+- 1da4b01: Add `cosmic insights` to read website traffic, top pages, sources, and custom events for a project.
+
 ## 1.26.0
 
 ### Minor Changes
