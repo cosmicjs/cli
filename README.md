@@ -163,6 +163,7 @@ Pass flags instead of relying on prompts. `cosmic models --json` lists current A
 | Automate | `agents`, `workflows`, `webhooks`, `automate` |
 | People | `team` |
 | Pay | `upgrade`, `billing` |
+| Analytics | `insights` |
 | Other | `api`, `token`, `run`, `chat`, `content`, `build`, `update`, `shell` |
 
 `cosmic api METHOD /path` calls any dashboard API route. Details for every command are in [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md).
