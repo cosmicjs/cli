@@ -21,6 +21,12 @@ function isOutOfTokens(message: string): boolean {
   return TOKEN_LIMIT_PATTERNS.some((pattern) => text.includes(pattern));
 }
 
+/** True when a free project asked for a model that needs a paid plan. */
+export function isPremiumModelError(error: unknown): boolean {
+  if (!isAIPaymentError(error)) return false;
+  return /needs a paid plan/i.test(getErrorMessage(error));
+}
+
 /**
  * Check if an error is a payment-required (402) error from an AI request. Being
  * out of tokens is one cause. A premium model on a free plan and an unclaimed

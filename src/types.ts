@@ -33,6 +33,9 @@ export interface CosmicCredentials {
   // `cosmic agent-verify` / `cosmic agent-status` calls can re-use the key
   // without the user passing it on the command line).
   agent?: CosmicAgentCredentials;
+  // Saved when sign-up is held for human confirmation. Sent on the retry so
+  // the keys go to this CLI and not to anyone who only knows the email.
+  agentSignupPickup?: { humanEmail: string; token: string };
 }
 
 export interface CosmicAgentCredentials {

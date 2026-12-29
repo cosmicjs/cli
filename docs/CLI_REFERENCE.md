@@ -264,11 +264,15 @@ cosmic agent-signup --email tony@example.com --project "Recipe Blog" --agent-id 
 | `--prompt-hint <text>` | Optional summary of what the human asked for |
 | `--json` | Print the full signup response, including bucket keys |
 
-The JSON includes `agent_key` and `bucket.slug`, `bucket.read_key`, and `bucket.write_key`. Unclaimed projects are deleted after 14 days. On `user_already_exists`, stop and ask the human to log in.
+The JSON includes `agent_key` and `bucket.slug`, `bucket.read_key`, and `bucket.write_key`. Unclaimed projects are deleted after 14 days. On `user_already_exists`, follow `next_step` in the error.
+
+When signup volume is high, the command prints `"code": "human_confirmation_required"` and exits with status 1. No project exists yet. The CLI saves the `pickup_token` from that response. Ask the human to open the confirmation email from Cosmic, then run the same command again. The retry sends the saved token, so the keys come back to this CLI.
+
+If an unverified project already exists for the email, signup fails with `agent_signup_pending` unless this CLI still has that project's `agent_key`. Run `cosmic agent-status` to recover the bucket keys.
 
 ### `cosmic agent-verify`
 
-Submit the 6-digit code. Lifts restricted-mode limits.
+Submit the 6-digit code. Raises the starter limits to 20 AI generations, 200 objects, and 25 MB media. Full free-tier limits start when the human claims the project.
 
 ```bash
 cosmic agent-verify 123456 --json

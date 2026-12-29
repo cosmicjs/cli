@@ -20,7 +20,8 @@ import {
   toRepoSlug,
   writeAppFiles,
 } from '../src/chat/appBuild.js';
-import { isAIPaymentError, showAIPaymentError } from '../src/utils/aiErrors.js';
+import { isAIPaymentError, isPremiumModelError, showAIPaymentError } from '../src/utils/aiErrors.js';
+import { resolveDefaultModel } from '../src/config/store.js';
 import type { Agent } from '../src/types.js';
 
 beforeEach(() => vi.resetAllMocks());
@@ -148,5 +149,24 @@ describe('AI payment errors', () => {
 
   it('keeps the token advice when tokens ran out', () => {
     expect(shown({ status: 402, message: 'AI token usage limit reached' })).toContain('buy-tokens');
+  });
+
+  it('recognizes a premium model rejection', () => {
+    expect(
+      isPremiumModelError({
+        status: 402,
+        message: 'claude-opus-5-6 needs a paid plan, an add-on, or AI tokens.',
+      }),
+    ).toBe(true);
+    expect(isPremiumModelError({ status: 402, message: 'AI token usage limit reached' })).toBe(false);
+  });
+});
+
+describe('default model for agent sessions', () => {
+  it('uses a free-plan model until the human claims the project', () => {
+    expect(resolveDefaultModel('claude-opus-5-6', 'verified')).toBe('claude-sonnet-5-6');
+    expect(resolveDefaultModel('claude-opus-5-6', 'unclaimed')).toBe('claude-sonnet-5-6');
+    expect(resolveDefaultModel('claude-opus-5-6')).toBe('claude-opus-5-6');
+    expect(resolveDefaultModel('claude-haiku-5-5', 'verified')).toBe('claude-haiku-5-5');
   });
 });
