@@ -142,6 +142,10 @@ export function clearCredentials(): void {
   credentialsStore.clear();
 }
 
+export function clearCredentialValue(key: keyof CosmicCredentials): void {
+  credentialsStore.delete(key);
+}
+
 /**
  * Clear the saved login. Bucket keys and the agent project are kept.
  */
@@ -279,12 +283,36 @@ export function getCurrentProjectId(): string | undefined {
   return getConfigValue('currentProjectId');
 }
 
+const PAID_DEFAULT_MODEL = 'claude-opus-5-6';
+const FREE_DEFAULT_MODEL = 'claude-sonnet-5-6';
+
+/** Agent projects stay on the free plan until claimed, and that plan cannot run Opus. */
+export function resolveDefaultModel(
+  configured: string | undefined,
+  agentAuthType?: string,
+): string {
+  const model = configured || PAID_DEFAULT_MODEL;
+  if (
+    (agentAuthType === 'unclaimed' || agentAuthType === 'verified') &&
+    model === PAID_DEFAULT_MODEL
+  ) {
+    return FREE_DEFAULT_MODEL;
+  }
+  return model;
+}
+
 /**
- * Get the default AI model
+ * Get the default AI model. Agent projects stay on the free plan until the
+ * human claims them, and that plan cannot run Opus.
  */
 export function getDefaultModel(): string {
-  return getConfigValue('defaultModel') || 'claude-opus-5-6';
+  return resolveDefaultModel(
+    getConfigValue('defaultModel'),
+    getCredentials().agent?.authType,
+  );
 }
+
+export { FREE_DEFAULT_MODEL };
 
 /**
  * Clear the current context (workspace/project/bucket)

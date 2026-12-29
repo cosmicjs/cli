@@ -6,11 +6,11 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { requireBucket } from '../config/context.js';
-import { getDefaultModel } from '../config/store.js';
+import { FREE_DEFAULT_MODEL, getDefaultModel } from '../config/store.js';
 import * as display from '../utils/display.js';
 import * as spinner from '../utils/spinner.js';
 import { getSDKClient } from '../api/sdk.js';
-import { isAIPaymentError, showAIPaymentError } from '../utils/aiErrors.js';
+import { isAIPaymentError, isPremiumModelError, showAIPaymentError } from '../utils/aiErrors.js';
 import { warnDeprecated } from '../utils/deprecated.js';
 
 /**
@@ -39,11 +39,24 @@ async function generateText(
 
   try {
     // Use SDK streaming for real-time output
-    const stream = await sdk.ai.stream({
-      prompt: fullPrompt,
-      model,
-      max_tokens: options.maxTokens ? parseInt(options.maxTokens, 10) : 4096,
-    });
+    let stream;
+    try {
+      stream = await sdk.ai.stream({
+        prompt: fullPrompt,
+        model,
+        max_tokens: options.maxTokens ? parseInt(options.maxTokens, 10) : 4096,
+      });
+    } catch (error) {
+      if (model !== FREE_DEFAULT_MODEL && isPremiumModelError(error)) {
+        stream = await sdk.ai.stream({
+          prompt: fullPrompt,
+          model: FREE_DEFAULT_MODEL,
+          max_tokens: options.maxTokens ? parseInt(options.maxTokens, 10) : 4096,
+        });
+      } else {
+        throw error;
+      }
+    }
 
     let fullText = '';
     let hasStarted = false;
@@ -317,11 +330,24 @@ async function chat(
 
   try {
     // Use SDK streaming for real-time output
-    const stream = await sdk.ai.stream({
-      messages,
-      model,
-      max_tokens: 4096,
-    });
+    let stream;
+    try {
+      stream = await sdk.ai.stream({
+        messages,
+        model,
+        max_tokens: 4096,
+      });
+    } catch (error) {
+      if (model !== FREE_DEFAULT_MODEL && isPremiumModelError(error)) {
+        stream = await sdk.ai.stream({
+          messages,
+          model: FREE_DEFAULT_MODEL,
+          max_tokens: 4096,
+        });
+      } else {
+        throw error;
+      }
+    }
 
     let fullText = '';
     let hasStarted = false;

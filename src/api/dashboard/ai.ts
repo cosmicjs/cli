@@ -12,6 +12,8 @@ import { withDashboardOrContentApi } from '../../auth/contentApi.js';
 import { CLI_VERSION } from '../../version.js';
 import type { AIModel, AITextRequest, AITextResponse, Media } from '../../types.js';
 import { apiErrorMessage } from '../../utils/apiError.js';
+import { isPremiumModelError } from '../../utils/aiErrors.js';
+import { FREE_DEFAULT_MODEL, getDefaultModel } from '../../config/store.js';
 
 function requireSDK(bucketSlug: string) {
   const sdk = getSDKClient(bucketSlug);
@@ -19,6 +21,41 @@ function requireSDK(bucketSlug: string) {
     throw new Error('SDK client not available');
   }
   return sdk;
+}
+
+async function postStreamingChat(
+  endpoint: string,
+  headers: Record<string, string>,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const send = async () => {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
+      const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
+      err.status = response.status;
+      if ((errorData as { error?: string }).error) {
+        err.errorCode = (errorData as { error?: string }).error;
+      }
+      throw err;
+    }
+    return response;
+  };
+
+  try {
+    return await send();
+  } catch (error) {
+    if (payload.model !== FREE_DEFAULT_MODEL && isPremiumModelError(error)) {
+      payload.model = FREE_DEFAULT_MODEL;
+      return send();
+    }
+    throw error;
+  }
 }
 
 function textFromMessages(request: AITextRequest): string | undefined {
@@ -108,6 +145,7 @@ export async function generateImage(
     {
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${writeKey}`,
       },
     }
   );
@@ -152,6 +190,7 @@ export async function generateAudio(
     {
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${writeKey}`,
       },
     }
   );
@@ -201,7 +240,7 @@ export async function streamingChat(options: StreamingChatOptions): Promise<{ te
   const {
     messages,
     bucketSlug,
-    model = 'claude-opus-5-6',
+    model = getDefaultModel(),
     maxTokens = 32000,
     viewMode = 'build-app',
     selectedObjectTypes = [],
@@ -267,22 +306,7 @@ export async function streamingChat(options: StreamingChatOptions): Promise<{ te
   let messageId: string | undefined;
 
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(requestPayload),
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
-      const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
-      err.status = response.status;
-      if ((errorData as { error?: string }).error) {
-        err.errorCode = (errorData as { error?: string }).error;
-      }
-      throw err;
-    }
+    const response = await postStreamingChat(endpoint, headers, requestPayload);
 
     if (!response.body) {
       throw new Error('No response body for streaming');
@@ -424,7 +448,7 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
     bucketSlug,
     messages,
     branch = 'main',
-    model = 'claude-opus-5-6',
+    model = getDefaultModel(),
     maxTokens = 32000,
     chatMode = 'agent',
     onChunk,
@@ -477,22 +501,7 @@ export async function streamingRepositoryUpdate(options: RepositoryUpdateOptions
   let streamError: string | undefined;
 
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(requestPayload),
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      const errMessage = apiErrorMessage(errorData, `HTTP error: ${response.status}`);
-      const err = new Error(errMessage) as Error & { status?: number; errorCode?: string };
-      err.status = response.status;
-      if ((errorData as { error?: string }).error) {
-        err.errorCode = (errorData as { error?: string }).error;
-      }
-      throw err;
-    }
+    const response = await postStreamingChat(endpoint, headers, requestPayload);
 
     if (!response.body) {
       throw new Error('No response body for streaming');

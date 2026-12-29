@@ -21,6 +21,7 @@ export interface AgentSignupRequest {
   agent_id: string;
   client?: string;
   prompt_hint?: string;
+  pickup_token?: string;
 }
 
 export interface AgentSignupResponse {
@@ -47,12 +48,30 @@ export interface AgentSignupResponse {
   auto_delete_after_days: number;
 }
 
+/** Returned with 202 when signup volume is high. No project exists yet. */
+export interface AgentSignupHeldResponse {
+  status: 'human_confirmation_required';
+  code: 'human_confirmation_required';
+  message: string;
+  next_step?: string;
+  poll_after_seconds?: number;
+  /** Returned once, on the response that created the hold. Send it on the retry. */
+  pickup_token?: string;
+}
+
+export function isSignupHeld(
+  result: AgentSignupResponse | AgentSignupHeldResponse,
+): result is AgentSignupHeldResponse {
+  return 'code' in result && result.code === 'human_confirmation_required';
+}
+
 export interface AgentVerifyResponse {
   message: string;
   auth_type: 'verified';
   claim_status: string;
   access_token?: string;
-  limits: null;
+  /** Raised starter limits. Null from an older API, which lifted them all. */
+  limits: AgentSignupResponse['limits'] | null;
   /** Single-use link the human opens to set a password and reach the project.
    * Optional so the CLI keeps working against an older API. */
   dashboard_url?: string;
@@ -128,10 +147,14 @@ async function dapiFetch<T>(
 
 export async function signupAgent(
   body: AgentSignupRequest,
-): Promise<AgentSignupResponse> {
-  return dapiFetch<AgentSignupResponse>('/agents/sign-up', {
+  agentKey?: string,
+): Promise<AgentSignupResponse | AgentSignupHeldResponse> {
+  // An unverified project returns its keys again only to the agent_key that
+  // created it, or with the pickup_token from a held sign-up.
+  return dapiFetch<AgentSignupResponse | AgentSignupHeldResponse>('/agents/sign-up', {
     method: 'POST',
     body,
+    ...(agentKey && { agentKey }),
   });
 }
 

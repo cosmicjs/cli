@@ -22,11 +22,12 @@ import {
   signupAgent,
   verifyAgent,
   getAgentStatus,
-  type AgentSignupResponse,
+  isSignupHeld,
 } from '../api/dashboard/agent.js';
 import {
   getCredentials,
   setCredentials,
+  clearCredentialValue,
   setContext,
   clearConfigValue,
   clearLogin,
@@ -127,7 +128,26 @@ interface JsonOption {
  */
 function printJsonError(error: unknown): void {
   const { message, status, code } = error as Error & { status?: number; code?: string };
-  display.json({ error: { message, ...(code && { code }), ...(status && { status }) } });
+  display.json({
+    error: {
+      message,
+      ...(code && { code }),
+      ...(status && { status }),
+      ...errorGuidance(error),
+    },
+  });
+}
+
+/** What the API says to do next, when it says. */
+function errorGuidance(error: unknown): Record<string, unknown> {
+  const body = (error as { body?: unknown }).body;
+  if (typeof body !== 'object' || body === null) return {};
+  const fields = body as Record<string, unknown>;
+  return Object.fromEntries(
+    ['next_step', 'claim_existing_url', 'retry_after_seconds']
+      .filter((key) => fields[key] !== undefined)
+      .map((key) => [key, fields[key]]),
+  );
 }
 
 async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
@@ -149,14 +169,45 @@ async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
 
   try {
     spinner.start('Creating agent project...');
-    const result: AgentSignupResponse = await signupAgent({
-      human_email: humanEmail,
-      project_name: projectName,
-      agent_id: agentId,
-      ...(options.client && { client: options.client }),
-      ...(options.promptHint && { prompt_hint: options.promptHint }),
-    });
+    const saved = getCredentials();
+    const pickup =
+      saved.agentSignupPickup?.humanEmail === humanEmail
+        ? saved.agentSignupPickup.token
+        : undefined;
+    const savedKey =
+      saved.agent?.humanEmail === humanEmail ? saved.agent.agentKey : undefined;
+    const result = await signupAgent(
+      {
+        human_email: humanEmail,
+        project_name: projectName,
+        agent_id: agentId,
+        ...(options.client && { client: options.client }),
+        ...(options.promptHint && { prompt_hint: options.promptHint }),
+        ...(pickup && { pickup_token: pickup }),
+      },
+      savedKey,
+    );
+    if (isSignupHeld(result)) {
+      spinner.stop();
+      if (result.pickup_token) {
+        setCredentials({
+          agentSignupPickup: { humanEmail, token: result.pickup_token },
+        });
+      }
+      // Exit non-zero: no project exists yet, so chained commands must not run.
+      process.exitCode = 1;
+      if (options.json) {
+        display.json(result);
+        return;
+      }
+      display.info(result.message);
+      display.info(
+        `Ask ${chalk.cyan(humanEmail)} to open the confirmation email from Cosmic, then run the same ${chalk.cyan('cosmic agent-signup')} command again.`,
+      );
+      return;
+    }
     spinner.succeed('Agent project created.');
+    clearCredentialValue('agentSignupPickup');
 
     const previousCreds = getCredentials();
     const previousEmail = previousCreds.user?.email;
@@ -250,10 +301,13 @@ async function agentSignupCommand(options: AgentSignupOptions): Promise<void> {
       process.exit(1);
     }
     const err = error as Error & { status?: number; code?: string };
-    if (err.code === 'user_already_exists') {
+    if (err.code === 'user_already_exists' || err.code === 'agent_signup_pending') {
       display.error(err.message);
+      const { next_step: nextStep } = errorGuidance(error);
       display.info(
-        `Ask the human to log in at ${chalk.cyan('https://app.cosmicjs.com')} and grant the agent a bucket key instead.`,
+        typeof nextStep === 'string'
+          ? nextStep
+          : `Ask the human to log in at ${chalk.cyan('https://app.cosmicjs.com')} and grant the agent a bucket key instead.`,
       );
     } else {
       display.error(err.message);
@@ -284,7 +338,9 @@ async function agentVerifyCommand(
   try {
     spinner.start('Verifying agent project...');
     const result = await verifyAgent(creds.agent.agentKey, otp);
-    spinner.succeed('Verified. Restricted-mode limits lifted.');
+    spinner.succeed(
+      result.limits ? 'Verified. Starter limits raised.' : 'Verified. Restricted-mode limits lifted.',
+    );
 
     setCredentials({
       agent: {
@@ -310,6 +366,7 @@ async function agentVerifyCommand(
       display.json({
         auth_type: result.auth_type,
         claim_status: result.claim_status,
+        limits: result.limits,
         ...(result.dashboard_url && {
           dashboard_url: result.dashboard_url,
           dashboard_url_expires_at: result.dashboard_url_expires_at,
@@ -320,7 +377,11 @@ async function agentVerifyCommand(
     }
 
     display.newline();
-    display.info('The bucket is now on standard free-tier limits.');
+    display.info(
+      result.limits
+        ? `Limits are now ${result.limits.ai_credits_remaining} AI generations, ${result.limits.objects_max} objects, and ${result.limits.media_mb_total} MB media. Full free-tier limits start when the human claims the project.`
+        : 'The bucket is now on standard free-tier limits.',
+    );
     if (result.dashboard_url) {
       display.newline();
       display.header('Open your dashboard');
@@ -513,7 +574,7 @@ async function agentUseCommand(options: JsonOption = {}): Promise<void> {
   display.newline();
   if (accessToken) {
     display.dim(
-      `User-level Dashboard API access enabled. ${authType === 'unclaimed' ? 'Unclaimed limits still apply until you run cosmic agent-verify.' : 'Standard plan limits apply.'}`,
+      `User-level Dashboard API access enabled. ${authType === 'unclaimed' ? 'Unclaimed limits still apply until you run cosmic agent-verify.' : 'Run cosmic agent-status to see current limits.'}`,
     );
     if (previousLogin) {
       display.info(
@@ -577,7 +638,7 @@ export function createAgentCommands(program: Command): void {
 
   program
     .command('agent-verify [otp]')
-    .description('Submit the 6-digit OTP from the claim email to lift restricted-mode limits.')
+    .description('Submit the 6-digit OTP from the claim email to raise starter limits.')
     .option('--json', 'Output as JSON')
     .action(agentVerifyCommand);
 
