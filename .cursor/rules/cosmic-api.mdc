@@ -101,10 +101,13 @@ await cosmic.objectTypes.find()
 Available types for metafields:
 - `text` - Single line text
 - `textarea` - Multi-line text
-- `html-textarea` - Rich HTML editor
+- `rich-text` - Rich text editor (preferred for long-form)
+- `html` - Exact HTML markup, stored as sent (for imports and embeds)
+- `html-textarea` - Legacy rich HTML editor (deprecated)
 - `markdown` - Markdown editor
 - `number` - Numeric value
 - `date` - Date picker (format: "YYYY-MM-DD")
+- `datetime` - Date and time (ISO 8601, stored in UTC)
 - `file` - Single file/image
 - `files` - Multiple files
 - `object` - Single object relation
