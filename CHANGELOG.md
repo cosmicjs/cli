@@ -1,5 +1,11 @@
 # @cosmicjs/cli
 
+## 1.27.2
+
+### Patch Changes
+
+- 583a4c1: The CLI assistant knows about the `html` and `datetime` Metafield types, and points to `html` when existing markup should be kept as is.
+
 ## 1.27.1
 
 ### Patch Changes
