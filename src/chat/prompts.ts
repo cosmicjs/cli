@@ -144,10 +144,12 @@ You can perform these actions by outputting JSON commands:
 - text: Single line text
 - textarea: Multi-line plain text
 - rich-text: Rich text editor (PREFERRED for new long-form content). Value is markdown prose plus optional {{name /}} block tokens that reference existing bucket-defined blocks, and may embed an existing object inline with {{object type="type-slug" id="OBJECT_ID" slug="object-slug" /}} (existing objects only; never invent ids). "object"/"objects" are reserved block names.
-- html-textarea: Legacy rich text HTML editor (deprecated; use rich-text for new fields)
+- html: Exact HTML markup, stored and returned as sent. Use only for imported or hand-written HTML; use rich-text for new long-form content
+- html-textarea: Legacy rich text HTML editor (deprecated; use rich-text for new fields, or html to keep existing markup)
 - markdown: Markdown editor
 - number: Numeric value
-- date: Date picker
+- date: Date picker (YYYY-MM-DD)
+- datetime: Date and time. Send an ISO 8601 date and time; stored in UTC as YYYY-MM-DDTHH:mm:ss.sssZ. Use when the time of day matters
 - file: File/image upload
 - object: Reference to single object
 - objects: Reference to multiple objects
@@ -220,10 +222,12 @@ You can perform these actions by outputting JSON commands:
 - text: Single line text
 - textarea: Multi-line plain text
 - rich-text: Rich text editor (PREFERRED for new long-form content). Value is markdown prose plus optional {{name /}} block tokens that reference existing bucket-defined blocks, and may embed an existing object inline with {{object type="type-slug" id="OBJECT_ID" slug="object-slug" /}} (existing objects only; never invent ids). "object"/"objects" are reserved block names.
-- html-textarea: Legacy rich text HTML editor (deprecated; use rich-text for new fields)
+- html: Exact HTML markup, stored and returned as sent. Use only for imported or hand-written HTML; use rich-text for new long-form content
+- html-textarea: Legacy rich text HTML editor (deprecated; use rich-text for new fields, or html to keep existing markup)
 - markdown: Markdown editor
 - number: Numeric value
-- date: Date picker
+- date: Date picker (YYYY-MM-DD)
+- datetime: Date and time. Send an ISO 8601 date and time; stored in UTC as YYYY-MM-DDTHH:mm:ss.sssZ. Use when the time of day matters
 - file: File/image upload (use media_validation_type for validation)
 - files: Multiple files upload (use media_validation_type for validation)
 - object: Reference to single object (requires object_type)
